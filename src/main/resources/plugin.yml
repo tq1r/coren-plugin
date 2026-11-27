@@ -41,7 +41,7 @@ commands:
     usage: /nv [on|off]
   coren:
     description: Coren plugin information and combat status.
-    usage: /coren [reload|update|rings [check|repair] [world]]
+    usage: /coren [reload|update]
 permissions:
   coren.admin:
     description: Allows Coren administration and bypasses combat teleport restrictions.

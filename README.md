@@ -35,11 +35,10 @@ Coren checks the latest public GitHub release on startup and every 12 hours. Whe
 | `/coren` | Show plugin and combat-tag status. |
 | `/coren reload` | Reload persisted homes (requires `coren.admin`). |
 | `/coren update` | Manually check GitHub for a newer Coren release and stage it (requires `coren.admin`). |
-| `/coren rings [check|repair] [world]` | Scan generated chunks inside the border against a border-scaled ring target; `repair` adds rings to eligible chests/barrels (requires `coren.admin`). |
 
 ## Rings
 
-All ten rings are rare structure-chest loot. Keep a ring anywhere in your inventory; duplicate copies do not amplify its effect. Different ring effects can work together.
+All ten rings are rare structure-chest loot. The first time a naturally generated structure chest is opened, it has a 1% chance to add one random ring to the chest loot, which is placed into an available slot. Player-placed chests do not qualify. Keep a ring anywhere in your inventory; duplicate copies do not amplify its effect. Different ring effects can work together.
 
 ### Utility rings
 
@@ -64,11 +63,6 @@ Dealing or receiving player-vs-player damage applies a 20-second combat tag and 
 ### Custom ring textures
 
 The supplied ten ring artworks are bundled in the plugin and copied on first start to `plugins/Coren/Coren-Rings-Resource-Pack.zip`. To display the custom inventory icons, install/host that ZIP as your server resource pack and configure the server resource-pack URL (and SHA-1, if configured) in `server.properties` or your server panel. Its SHA-1 is `547cb081a6d2ad321d5fb3f9c236b78e06e2fae9`. The plugin assigns the corresponding custom item models; clients need the pack to render them. The standalone pack is also available as `Coren-Rings-Resource-Pack.zip` in the repository.
-
-### Ring distribution administration
-
-`/coren rings check [world]` scans saved/generated Anvil region chunks intersecting the entire world border, including unloaded chunks, and counts ring items in their serialized inventories. Disk scanning runs asynchronously and reconciles currently loaded chunks against their live inventories without loading the rest of the world. The target is 12–48 rings, scaled by border diameter. `/coren rings repair [world]` adds rings to eligible empty chest/barrel slots found across those generated chunks; it loads only the selected repair chunks, in small batches. Ungenerated terrain has no existing loot containers to scan.
-
 
 ## Geyser compatibility
 

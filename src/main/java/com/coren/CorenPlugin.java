@@ -9,7 +9,6 @@ import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Tag;
 import org.bukkit.block.Block;
-import org.bukkit.block.BlockState;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.Ageable;
 import org.bukkit.block.data.BlockData;
@@ -63,8 +62,6 @@ import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
-import java.util.Collections;
 import java.util.Set;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -98,9 +95,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     private YamlConfiguration homesYaml;
     private BukkitTask combatDisplayTask;
     private BukkitTask nightVisionRefreshTask;
-    private BukkitTask ringRepairTask;
     private BukkitTask updateCheckTask;
-    private boolean ringScanInProgress;
     private volatile int lastStagedBuild;
     private CorenAutoUpdater autoUpdater;
     private NamespacedKey ringTypeKey;
@@ -162,7 +157,6 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         warmups.clear();
         if (combatDisplayTask != null) combatDisplayTask.cancel();
         if (nightVisionRefreshTask != null) nightVisionRefreshTask.cancel();
-        if (ringRepairTask != null) ringRepairTask.cancel();
         if (updateCheckTask != null) updateCheckTask.cancel();
         saveHomes();
     }
@@ -228,11 +222,10 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     public void onStructureLoot(LootGenerateEvent event) {
         if (event.getLootTable() == null || !event.getLootTable().getKey().getKey().startsWith("chests/")) return;
         ThreadLocalRandom random = ThreadLocalRandom.current();
-        for (RingType type : RingType.values()) {
-            if (random.nextDouble() < 0.006) {
-                event.getLoot().add(createRing(type));
-                break;
-            }
+        if (random.nextDouble() < 0.01) {
+            RingType type = RingType.values()[random.nextInt(RingType.values().length)];
+            // LootGenerateEvent runs when the natural loot chest is first opened; the item is then assigned an empty slot.
+            event.getLoot().add(createRing(type));
         }
     }
 
@@ -692,24 +685,6 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             Bukkit.getScheduler().runTaskAsynchronously(this, () -> autoUpdater.checkAndStage(stagedBuild, sender));
             return true;
         }
-        if (args.length > 0 && args[0].equalsIgnoreCase("rings")) {
-            if (!sender.hasPermission("coren.admin")) {
-                sender.sendMessage(Component.text("You do not have permission.", NamedTextColor.RED));
-                return true;
-            }
-            String action = args.length > 1 ? args[1].toLowerCase(Locale.ROOT) : "check";
-            World world = args.length > 2 ? Bukkit.getWorld(args[2]) : (sender instanceof Player p ? p.getWorld() : Bukkit.getWorlds().getFirst());
-            if (!action.equals("check") && !action.equals("repair")) {
-                sender.sendMessage(Component.text("Usage: /coren rings [check|repair] [world]", NamedTextColor.RED));
-                return true;
-            }
-            if (world == null) {
-                sender.sendMessage(Component.text("Unknown world. Usage: /coren rings [check|repair] [world]", NamedTextColor.RED));
-                return true;
-            }
-            checkRingDistribution(sender, world, action.equals("repair"));
-            return true;
-        }
         if (args.length > 0 && args[0].equalsIgnoreCase("reload")) {
             if (!sender.hasPermission("coren.admin")) {
                 sender.sendMessage(Component.text("You do not have permission.", NamedTextColor.RED));
@@ -721,7 +696,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             return true;
         }
         sender.sendMessage(Component.text("Coren: homes, teleport requests, combat protection, veinminer, tree chopper, and ten rings.", NamedTextColor.AQUA));
-        sender.sendMessage(Component.text("Admins: /coren rings [check|repair] [world], /coren update", NamedTextColor.GRAY));
+        sender.sendMessage(Component.text("Admins: /coren reload, /coren update", NamedTextColor.GRAY));
         if (sender instanceof Player player) {
             long left = combatRemaining(player.getUniqueId());
             player.sendMessage(left > 0
@@ -729,154 +704,6 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
                     : Component.text("You are not combat tagged.", NamedTextColor.GREEN));
         }
         return true;
-    }
-
-    private void checkRingDistribution(CommandSender sender, World world, boolean repair) {
-        if (ringScanInProgress) {
-            sender.sendMessage(Component.text("A ring distribution scan or repair is already running.", NamedTextColor.YELLOW));
-            return;
-        }
-        ringScanInProgress = true;
-        double diameter = world.getWorldBorder().getSize();
-        double centerX = world.getWorldBorder().getCenter().getX();
-        double centerZ = world.getWorldBorder().getCenter().getZ();
-        int target = Math.max(12, Math.min(48, (int) Math.ceil(diameter / 500_000.0)));
-        java.nio.file.Path regionDirectory = world.getWorldFolder().toPath().resolve("region");
-        sender.sendMessage(Component.text("Scanning saved/generated chunks inside " + world.getName()
-                + "'s world border. This runs off-thread and does not force-load chunks.", NamedTextColor.AQUA));
-        Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
-            RegionRingScanner.Result scan;
-            try {
-                scan = RegionRingScanner.scan(regionDirectory, centerX, centerZ, diameter);
-            } catch (Exception exception) {
-                getLogger().warning("Ring border scan failed for " + world.getName() + ": " + exception.getMessage());
-                Bukkit.getScheduler().runTask(this, () -> {
-                    ringScanInProgress = false;
-                    sender.sendMessage(Component.text("Ring scan failed while reading region files: " + exception.getMessage(), NamedTextColor.RED));
-                });
-                return;
-            }
-            Bukkit.getScheduler().runTask(this, () -> finishRingScan(sender, world, repair, target, diameter,
-                    centerX, centerZ, scan));
-        });
-    }
-
-    private void finishRingScan(CommandSender sender, World world, boolean repair, int target, double diameter,
-                                double centerX, double centerZ, RegionRingScanner.Result scan) {
-        int count = scan.rings();
-        List<RegionRingScanner.ContainerLocation> candidates = new ArrayList<>(scan.containers());
-        for (org.bukkit.Chunk chunk : world.getLoadedChunks()) {
-            double chunkX = chunk.getX() * 16.0 + 8;
-            double chunkZ = chunk.getZ() * 16.0 + 8;
-            if (Math.abs(chunkX - centerX) > diameter / 2.0 + 8 || Math.abs(chunkZ - centerZ) > diameter / 2.0 + 8) continue;
-            long key = RegionRingScanner.chunkKey(chunk.getX(), chunk.getZ());
-            count -= scan.ringCountByChunk().getOrDefault(key, 0);
-            count += countRingsInChunk(chunk);
-            for (BlockState state : chunk.getTileEntities()) {
-                if (!(state instanceof org.bukkit.block.Container container) || !isRingContainer(state.getType())) continue;
-                if (container instanceof org.bukkit.loot.Lootable lootable && lootable.getLootTable() != null) continue;
-                candidates.add(new RegionRingScanner.ContainerLocation(state.getX(), state.getY(), state.getZ()));
-            }
-        }
-        if (count < 0) count = 0;
-        String status = count >= target ? "meets target" : "below target";
-        long chunksPerSide = (long) Math.ceil(diameter / 16.0);
-        long possibleChunkColumns = chunksPerSide * chunksPerSide;
-        sender.sendMessage(Component.text("Ring distribution in " + world.getName() + ": " + count + "/" + target
-                + " rings (" + status + ").", count >= target ? NamedTextColor.GREEN : NamedTextColor.YELLOW));
-        sender.sendMessage(Component.text("Parsed " + scan.chunksScanned() + " of " + scan.chunksFound()
-                + " saved chunk records in the border; the border covers about "
-                + String.format(Locale.ROOT, "%,d", possibleChunkColumns) + " possible chunk columns.", NamedTextColor.GRAY));
-        if (scan.unreadableChunks() > 0) {
-            sender.sendMessage(Component.text("Could not read " + scan.unreadableChunks() + " saved chunk record(s); check the server log/region files.", NamedTextColor.YELLOW));
-        }
-        if (!repair) {
-            ringScanInProgress = false;
-            sender.sendMessage(Component.text("Border diameter target scales from 12 to 48 rings. Loaded chunks are reconciled against live inventories.", NamedTextColor.GRAY));
-            return;
-        }
-        if (count >= target) {
-            ringScanInProgress = false;
-            sender.sendMessage(Component.text("No repair needed.", NamedTextColor.GREEN));
-            return;
-        }
-        startRingRepair(sender, world, candidates, count, target);
-    }
-
-    private int countRingsInChunk(org.bukkit.Chunk chunk) {
-        int count = 0;
-        Set<Inventory> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-        for (BlockState state : chunk.getTileEntities()) {
-            if (!(state instanceof org.bukkit.block.Container container)) continue;
-            if (container instanceof org.bukkit.loot.Lootable lootable && lootable.getLootTable() != null) continue;
-            Inventory inventory = container.getInventory();
-            if (!seen.add(inventory)) continue;
-            for (ItemStack stack : inventory.getContents()) count += ringStackCount(stack);
-        }
-        for (Entity entity : chunk.getEntities()) {
-            if (entity instanceof org.bukkit.entity.Item dropped) count += ringStackCount(dropped.getItemStack());
-        }
-        return count;
-    }
-
-    private int ringStackCount(ItemStack stack) {
-        if (stack == null || stack.getType().isAir() || !stack.hasItemMeta()) return 0;
-        String id = stack.getItemMeta().getPersistentDataContainer().get(ringTypeKey, PersistentDataType.STRING);
-        if (id == null) return 0;
-        for (RingType type : RingType.values()) if (type.id.equals(id)) return stack.getAmount();
-        return 0;
-    }
-
-    private boolean isRingContainer(Material material) {
-        return material == Material.CHEST || material == Material.TRAPPED_CHEST || material == Material.BARREL;
-    }
-
-    private void startRingRepair(CommandSender sender, World world, List<RegionRingScanner.ContainerLocation> candidates,
-                                 int count, int target) {
-        java.util.Collections.shuffle(candidates);
-        int deficit = target - count;
-        int[] index = {0};
-        int[] added = {0};
-        Set<RegionRingScanner.ContainerLocation> attemptedBlocks = new HashSet<>();
-        Set<Inventory> modifiedInventories = Collections.newSetFromMap(new IdentityHashMap<>());
-        BukkitTask[] task = new BukkitTask[1];
-        task[0] = Bukkit.getScheduler().runTaskTimer(this, () -> {
-            int attemptsThisTick = 0;
-            while (index[0] < candidates.size() && added[0] < deficit && attemptsThisTick++ < 8) {
-                RegionRingScanner.ContainerLocation candidate = candidates.get(index[0]++);
-                if (!attemptedBlocks.add(candidate)) continue;
-                int chunkX = candidate.x() >> 4, chunkZ = candidate.z() >> 4;
-                boolean wasLoaded = world.isChunkLoaded(chunkX, chunkZ);
-                if (!wasLoaded && !world.loadChunk(chunkX, chunkZ, false)) continue;
-                Block block = world.getBlockAt(candidate.x(), candidate.y(), candidate.z());
-                BlockState state = block.getState();
-                if (!(state instanceof org.bukkit.block.Container container) || !isRingContainer(state.getType())
-                        || (container instanceof org.bukkit.loot.Lootable lootable && lootable.getLootTable() != null)) {
-                    if (!wasLoaded) world.unloadChunkRequest(chunkX, chunkZ);
-                    continue;
-                }
-                Inventory inventory = container.getInventory();
-                if (modifiedInventories.add(inventory)) {
-                    int empty = inventory.firstEmpty();
-                    if (empty >= 0) {
-                        inventory.setItem(empty, createRing(RingType.values()[(count + added[0]) % RingType.values().length]));
-                        container.update(true, false);
-                        added[0]++;
-                    }
-                }
-                if (!wasLoaded) world.unloadChunkRequest(chunkX, chunkZ);
-            }
-            if (index[0] >= candidates.size() || added[0] >= deficit) {
-                task[0].cancel();
-                ringRepairTask = null;
-                ringScanInProgress = false;
-                int finalCount = count + added[0];
-                sender.sendMessage(Component.text("Ring repair added " + added[0] + " rings; distribution is now "
-                        + finalCount + "/" + target + (finalCount < target ? " (more eligible chests are needed)." : "."),
-                        finalCount >= target ? NamedTextColor.GREEN : NamedTextColor.YELLOW));
-            }
-        }, 1L, 1L);
-        ringRepairTask = task[0];
     }
 
     private void setHome(Player player, String[] args) {
@@ -1489,9 +1316,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         String name = command.getName().toLowerCase(Locale.ROOT);
         List<String> choices = new ArrayList<>();
         if (name.equals("coren")) {
-            if (args.length == 1) return List.of("reload", "rings", "update").stream().filter(value -> value.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
-            if (args.length == 2 && args[0].equalsIgnoreCase("rings")) return List.of("check", "repair").stream().filter(value -> value.startsWith(args[1].toLowerCase(Locale.ROOT))).toList();
-            if (args.length == 3 && args[0].equalsIgnoreCase("rings")) return Bukkit.getWorlds().stream().map(World::getName).filter(value -> value.toLowerCase(Locale.ROOT).startsWith(args[2].toLowerCase(Locale.ROOT))).toList();
+            if (args.length == 1) return List.of("reload", "update").stream().filter(value -> value.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
         }
         if ((name.equals("veinminer") || name.equals("treechopper") || name.equals("nv")) && args.length == 1) {
             return List.of("on", "off").stream().filter(option -> option.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
