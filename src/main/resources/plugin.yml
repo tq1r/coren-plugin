@@ -38,7 +38,7 @@ commands:
     aliases: [treechop, chop]
   coren:
     description: Coren plugin information and combat status.
-    usage: /coren [reload]
+    usage: /coren [reload|rings [check|repair] [world]]
 permissions:
   coren.admin:
     description: Allows Coren administration and bypasses combat teleport restrictions.

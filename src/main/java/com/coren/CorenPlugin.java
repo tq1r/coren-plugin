@@ -9,6 +9,7 @@ import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Tag;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockState;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.Ageable;
 import org.bukkit.block.data.BlockData;
@@ -33,6 +34,8 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
@@ -58,6 +61,8 @@ import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.Collections;
 import java.util.Set;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -90,20 +95,25 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     private YamlConfiguration homesYaml;
     private BukkitTask combatDisplayTask;
     private NamespacedKey ringTypeKey;
-    private NamespacedKey wayfinderCompassKey;
+    private NamespacedKey wayfinderOwnerKey;
+    private NamespacedKey wayfinderNameKey;
+    private NamespacedKey wayfinderLocationKey;
     private final Map<UUID, Long> surveyCooldowns = new HashMap<>();
     private final Map<UUID, Long> gravitonCooldowns = new HashMap<>();
     private final Map<UUID, Long> blastcoreCooldowns = new HashMap<>();
     private final Map<UUID, Long> launcherCooldowns = new HashMap<>();
     private final Map<UUID, Long> riftCooldowns = new HashMap<>();
     private final Map<UUID, Integer> soulCharges = new HashMap<>();
-    private final Map<UUID, Location> deathMarkers = new HashMap<>();
-    private final Map<UUID, Long> deathMarkerExpiry = new HashMap<>();
 
     @Override
     public void onEnable() {
         ringTypeKey = new NamespacedKey(this, "ring_type");
-        wayfinderCompassKey = new NamespacedKey(this, "wayfinder_compass");
+        wayfinderOwnerKey = new NamespacedKey(this, "wayfinder_owner");
+        wayfinderNameKey = new NamespacedKey(this, "wayfinder_name");
+        wayfinderLocationKey = new NamespacedKey(this, "wayfinder_location");
+        if (!getDataFolder().exists()) getDataFolder().mkdirs();
+        File ringPack = new File(getDataFolder(), "Coren-Rings-Resource-Pack.zip");
+        if (!ringPack.exists()) saveResource("Coren-Rings-Resource-Pack.zip", false);
         homesFile = new File(getDataFolder(), "homes.yml");
         loadHomes();
         loadFeaturePreferences();
@@ -170,6 +180,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         meta.lore(List.of(Component.text(type.description, NamedTextColor.GRAY),
                 Component.text("Keep it anywhere in your inventory", NamedTextColor.DARK_GRAY)));
         meta.getPersistentDataContainer().set(ringTypeKey, PersistentDataType.STRING, type.id);
+        meta.setItemModel(new NamespacedKey("coren", "ring/" + type.id));
         ring.setItemMeta(meta);
         return ring;
     }
@@ -262,80 +273,77 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         Block block = event.getBlock();
         BlockData data = block.getBlockData().clone();
         if (!(data instanceof Ageable crop) || crop.getAge() < crop.getMaximumAge()) return;
-        Material seed = switch (block.getType()) {
-            case WHEAT -> Material.WHEAT_SEEDS;
+        Material produce = switch (block.getType()) {
+            case WHEAT -> Material.WHEAT;
             case CARROTS -> Material.CARROT;
             case POTATOES -> Material.POTATO;
-            case BEETROOTS -> Material.BEETROOT_SEEDS;
+            case BEETROOTS -> Material.BEETROOT;
             case NETHER_WART -> Material.NETHER_WART;
             case COCOA -> Material.COCOA_BEANS;
             default -> null;
         };
-        if (seed == null) return;
+        if (produce == null) return;
+        boolean duplicate = ThreadLocalRandom.current().nextDouble() < 0.30;
         Bukkit.getScheduler().runTask(this, () -> {
-            if (!player.isOnline() || !block.getType().isAir()
-                    || !player.getInventory().containsAtLeast(new ItemStack(seed), 1)) return;
-            ItemStack seedItem = new ItemStack(seed, 1);
+            if (!player.isOnline() || !block.getType().isAir()) return;
+            ItemStack emptyHand = new ItemStack(Material.AIR);
             BlockPlaceEvent placeEvent = new BlockPlaceEvent(block, block.getState(), block.getRelative(BlockFace.DOWN),
-                    seedItem, player, true, EquipmentSlot.HAND);
+                    emptyHand, player, true, EquipmentSlot.HAND);
             Bukkit.getPluginManager().callEvent(placeEvent);
             if (placeEvent.isCancelled()) return;
-            player.getInventory().removeItem(seedItem);
             crop.setAge(0);
             block.setBlockData(crop, false);
+            if (duplicate) block.getWorld().dropItemNaturally(block.getLocation().add(0.5, 0.35, 0.5), new ItemStack(produce));
             play(player, Sound.ITEM_CROP_PLANT, 0.45f, 1.1f);
         });
     }
 
-    @EventHandler
-    public void onWayfinderDeath(PlayerDeathEvent event) {
-        Player player = event.getEntity();
-        if (!hasRing(player, RingType.WAYFINDER)) return;
-        UUID uuid = player.getUniqueId();
-        deathMarkers.put(uuid, player.getLocation().clone());
-        deathMarkerExpiry.put(uuid, System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(10));
+    @EventHandler(ignoreCancelled = true)
+    public void onWayfinderDrop(PlayerDropItemEvent event) {
+        Player owner = event.getPlayer();
+        ItemStack stack = event.getItemDrop().getItemStack();
+        ItemMeta meta = stack.getItemMeta();
+        if (meta == null) return;
+        meta.getPersistentDataContainer().set(wayfinderOwnerKey, PersistentDataType.STRING, owner.getUniqueId().toString());
+        meta.getPersistentDataContainer().set(wayfinderNameKey, PersistentDataType.STRING, owner.getName());
+        Location location = owner.getLocation();
+        String snapshot = location.getWorld().getName() + "," + location.getBlockX() + "," + location.getBlockZ();
+        meta.getPersistentDataContainer().set(wayfinderLocationKey, PersistentDataType.STRING, snapshot);
+        stack.setItemMeta(meta);
+        event.getItemDrop().setItemStack(stack);
     }
 
-    @EventHandler
-    public void onWayfinderRespawn(PlayerRespawnEvent event) {
-        Player player = event.getPlayer();
-        UUID uuid = player.getUniqueId();
-        Location marker = deathMarkers.get(uuid);
-        if (marker == null || deathMarkerExpiry.getOrDefault(uuid, 0L) < System.currentTimeMillis()) {
-            deathMarkers.remove(uuid);
-            deathMarkerExpiry.remove(uuid);
-            return;
-        }
-        long expiresAt = deathMarkerExpiry.get(uuid);
-        Bukkit.getScheduler().runTask(this, () -> {
-            if (!player.isOnline()) return;
-            ItemStack compass = item(Material.COMPASS, "Wayfinder Compass", NamedTextColor.GREEN,
-                    "Last death: " + marker.getBlockX() + ", " + marker.getBlockY() + ", " + marker.getBlockZ(),
-                    "Expires in 10 minutes");
-            ItemMeta meta = compass.getItemMeta();
-            meta.getPersistentDataContainer().set(wayfinderCompassKey, PersistentDataType.BYTE, (byte) 1);
-            compass.setItemMeta(meta);
-            player.getInventory().addItem(compass);
-            if (player.getWorld().equals(marker.getWorld())) player.setCompassTarget(marker);
-            player.sendMessage(Component.text("Your last death location is marked by a Wayfinder Compass.", NamedTextColor.GREEN));
-            long delayTicks = Math.max(1L, (expiresAt - System.currentTimeMillis()) / 50L);
-            Bukkit.getScheduler().runTaskLater(this, () -> {
-                if (deathMarkerExpiry.getOrDefault(uuid, 0L) != expiresAt) return;
-                deathMarkers.remove(uuid);
-                deathMarkerExpiry.remove(uuid);
-                if (!player.isOnline()) return;
-                for (int slot = 0; slot < player.getInventory().getSize(); slot++) {
-                    ItemStack item = player.getInventory().getItem(slot);
-                    if (item == null || !item.hasItemMeta()) continue;
-                    if (item.getItemMeta().getPersistentDataContainer().has(wayfinderCompassKey, PersistentDataType.BYTE)) {
-                        player.getInventory().setItem(slot, null);
-                    }
-                }
-                if (player.getWorld().equals(marker.getWorld())) player.setCompassTarget(player.getWorld().getSpawnLocation());
-                player.sendMessage(Component.text("Your Wayfinder Compass has faded.", NamedTextColor.GRAY));
-            }, delayTicks);
-        });
+    @EventHandler(ignoreCancelled = true)
+    public void onWayfinderPickup(EntityPickupItemEvent event) {
+        if (!(event.getEntity() instanceof Player finder) || !hasRing(finder, RingType.WAYFINDER)) return;
+        ItemStack stack = event.getItem().getItemStack();
+        if (!stack.hasItemMeta()) return;
+        var data = stack.getItemMeta().getPersistentDataContainer();
+        String ownerText = data.get(wayfinderOwnerKey, PersistentDataType.STRING);
+        String ownerName = data.getOrDefault(wayfinderNameKey, PersistentDataType.STRING, "a former carrier");
+        String snapshot = data.get(wayfinderLocationKey, PersistentDataType.STRING);
+        if (ownerText == null || snapshot == null) return;
+        UUID ownerId;
+        try { ownerId = UUID.fromString(ownerText); } catch (IllegalArgumentException ignored) { return; }
+        if (ownerId.equals(finder.getUniqueId())) return;
+        Player owner = Bukkit.getPlayer(ownerId);
+        String[] parts = snapshot.split(",", 3);
+        World world = parts.length == 3 ? Bukkit.getWorld(parts[0]) : null;
+        int x, z;
+        try {
+            x = parts.length == 3 ? Integer.parseInt(parts[1]) : 0;
+            z = parts.length == 3 ? Integer.parseInt(parts[2]) : 0;
+        } catch (NumberFormatException ignored) { return; }
+        if (owner != null) { world = owner.getWorld(); x = owner.getLocation().getBlockX(); z = owner.getLocation().getBlockZ(); }
+        if (world == null) return;
+        int approxX = Math.round(x / 100.0f) * 100;
+        int approxZ = Math.round(z / 100.0f) * 100;
+        finder.sendMessage(Component.text("Wayfinder traced " + (owner == null ? ownerName : owner.getName())
+                + " to approximately " + approxX + ", " + approxZ + " in " + dimensionName(world) + ".", NamedTextColor.GREEN));
+        if (owner != null && owner.getWorld().equals(finder.getWorld())) finder.setCompassTarget(owner.getLocation());
+        play(finder, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.65f, 1.5f);
     }
+
 
     private ItemStack treasureDrop(Material ore) {
         ThreadLocalRandom random = ThreadLocalRandom.current();
@@ -407,6 +415,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         World world = target.getWorld();
         world.spawnParticle(Particle.EXPLOSION, center, 1);
         world.spawnParticle(Particle.FLAME, center, 28, 1.2, 0.6, 1.2, 0.08);
+        world.createExplosion(center, 2.0f, false, true, attacker);
         world.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 0.8f, 1.25f);
         for (Player nearby : world.getPlayers()) {
             if (nearby.equals(attacker) || nearby.getLocation().distanceSquared(center) > 25) continue;
@@ -431,6 +440,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         World world = projectile.getWorld();
         world.spawnParticle(Particle.EXPLOSION, center, 1);
         world.spawnParticle(Particle.FLAME, center, 36, 1.3, 0.7, 1.3, 0.1);
+        world.createExplosion(center, 2.5f, false, true, shooter);
         world.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 0.8f, 0.9f);
         for (Player nearby : world.getPlayers()) {
             double distanceSquared = nearby.getLocation().distanceSquared(center);
@@ -443,60 +453,35 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         shooter.sendMessage(Component.text("TNT Launcher Ring detonated.", NamedTextColor.RED));
     }
 
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    public void onSoulReaperHit(EntityDamageByEntityEvent event) {
-        if (!(event.getEntity() instanceof Player target) || !(event.getDamager() instanceof Player attacker)
-                || !hasRing(attacker, RingType.SOUL_REAPER)) return;
-        int charges = soulCharges.getOrDefault(attacker.getUniqueId(), 0);
-        if (charges <= 0) return;
-        soulCharges.remove(attacker.getUniqueId());
-        event.setDamage(event.getDamage() + charges * 2.0);
-        target.getWorld().spawnParticle(Particle.SOUL, target.getLocation().clone().add(0, 1, 0), 24, 0.5, 0.7, 0.5, 0.04);
-        target.getWorld().playSound(target.getLocation(), Sound.ENTITY_WITHER_HURT, 0.5f, 1.6f);
-        attacker.sendMessage(Component.text("Soul Reaper consumed " + charges + " soul charge(s).", NamedTextColor.DARK_PURPLE));
-    }
-
-    @EventHandler
-    public void onSoulReaperKill(PlayerDeathEvent event) {
-        Player killer = event.getEntity().getKiller();
-        if (killer == null || !hasRing(killer, RingType.SOUL_REAPER)) return;
-        int charges = Math.min(3, soulCharges.getOrDefault(killer.getUniqueId(), 0) + 1);
-        soulCharges.put(killer.getUniqueId(), charges);
-        killer.sendMessage(Component.text("Soul Reaper gained a charge (" + charges + "/3).", NamedTextColor.DARK_PURPLE));
-        play(killer, Sound.BLOCK_SOUL_SAND_BREAK, 0.7f, 1.3f);
-    }
-
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onSoulReaperHit(EntityDamageByEntityEvent event) {
+        if (!(event.getEntity() instanceof Player) || !(event.getDamager() instanceof Player attacker)
+                || !hasRing(attacker, RingType.SOUL_REAPER) || event.getFinalDamage() <= 0) return;
+        if (ThreadLocalRandom.current().nextDouble() >= 0.25) return;
+        double healing = Math.min(8.0, event.getFinalDamage() * 0.5);
+        Bukkit.getScheduler().runTask(this, () -> {
+            if (!attacker.isOnline() || attacker.isDead()) return;
+            double maxHealth = attacker.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue();
+            attacker.setHealth(Math.min(maxHealth, attacker.getHealth() + healing));
+            attacker.getWorld().spawnParticle(Particle.SOUL, attacker.getLocation().add(0, 1, 0), 14, 0.35, 0.45, 0.35, 0.03);
+            play(attacker, Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.6f, 0.7f);
+            attacker.sendMessage(Component.text("Soul Reaper siphoned " + String.format(Locale.ROOT, "%.1f", healing) + " health.", NamedTextColor.DARK_PURPLE));
+        });
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onRiftHit(EntityDamageByEntityEvent event) {
         if (!(event.getEntity() instanceof Player target) || !(event.getDamager() instanceof Player attacker)
                 || !hasRing(attacker, RingType.RIFT)) return;
         UUID uuid = attacker.getUniqueId();
         long now = System.currentTimeMillis();
-        if (riftCooldowns.getOrDefault(uuid, 0L) > now || ThreadLocalRandom.current().nextDouble() >= 0.12) return;
-        Location attackerFrom = attacker.getLocation().clone();
-        Location targetFrom = target.getLocation().clone();
-        if (!attackerFrom.getWorld().equals(targetFrom.getWorld()) || !isSafeSwapLocation(attackerFrom) || !isSafeSwapLocation(targetFrom)) return;
-        boolean movedAttacker = attacker.teleport(targetFrom, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
-        if (!movedAttacker) return;
-        boolean movedTarget = target.teleport(attackerFrom, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
-        if (!movedTarget) {
-            attacker.teleport(attackerFrom, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
-            return;
-        }
+        if (riftCooldowns.getOrDefault(uuid, 0L) > now || ThreadLocalRandom.current().nextDouble() >= 0.15) return;
         riftCooldowns.put(uuid, now + TimeUnit.SECONDS.toMillis(18));
-        attacker.getWorld().spawnParticle(Particle.PORTAL, attacker.getLocation().clone().add(0, 1, 0), 24, 0.45, 0.7, 0.45, 0.12);
-        target.getWorld().spawnParticle(Particle.PORTAL, target.getLocation().clone().add(0, 1, 0), 24, 0.45, 0.7, 0.45, 0.12);
-        play(attacker, Sound.ENTITY_ENDERMAN_TELEPORT, 0.7f, 1.15f);
-        play(target, Sound.ENTITY_ENDERMAN_TELEPORT, 0.7f, 0.85f);
-        attacker.sendMessage(Component.text("Rift Ring swapped your positions.", NamedTextColor.LIGHT_PURPLE));
-    }
-
-    private boolean isSafeSwapLocation(Location location) {
-        Block feet = location.getBlock();
-        Block head = feet.getRelative(BlockFace.UP);
-        Block floor = feet.getRelative(BlockFace.DOWN);
-        return feet.isPassable() && head.isPassable() && !feet.isLiquid() && !head.isLiquid()
-                && floor.getType().isSolid() && !floor.isLiquid();
+        event.setDamage(event.getDamage() + 3.0);
+        target.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS, 40, 1, true, true, true));
+        target.getWorld().spawnParticle(Particle.PORTAL, target.getLocation().clone().add(0, 1, 0), 28, 0.45, 0.7, 0.45, 0.12);
+        target.getWorld().playSound(target.getLocation(), Sound.ENTITY_ENDERMAN_HURT, 0.7f, 0.65f);
+        attacker.sendMessage(Component.text("Rift Rend: the hit tore through space for bonus damage.", NamedTextColor.LIGHT_PURPLE));
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -618,6 +603,24 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     }
 
     private boolean corenCommand(CommandSender sender, String[] args) {
+        if (args.length > 0 && args[0].equalsIgnoreCase("rings")) {
+            if (!sender.hasPermission("coren.admin")) {
+                sender.sendMessage(Component.text("You do not have permission.", NamedTextColor.RED));
+                return true;
+            }
+            String action = args.length > 1 ? args[1].toLowerCase(Locale.ROOT) : "check";
+            World world = args.length > 2 ? Bukkit.getWorld(args[2]) : (sender instanceof Player p ? p.getWorld() : Bukkit.getWorlds().getFirst());
+            if (!action.equals("check") && !action.equals("repair")) {
+                sender.sendMessage(Component.text("Usage: /coren rings [check|repair] [world]", NamedTextColor.RED));
+                return true;
+            }
+            if (world == null) {
+                sender.sendMessage(Component.text("Unknown world. Usage: /coren rings [check|repair] [world]", NamedTextColor.RED));
+                return true;
+            }
+            checkRingDistribution(sender, world, action.equals("repair"));
+            return true;
+        }
         if (args.length > 0 && args[0].equalsIgnoreCase("reload")) {
             if (!sender.hasPermission("coren.admin")) {
                 sender.sendMessage(Component.text("You do not have permission.", NamedTextColor.RED));
@@ -628,7 +631,8 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             sender.sendMessage(Component.text("Coren homes reloaded.", NamedTextColor.GREEN));
             return true;
         }
-        sender.sendMessage(Component.text("Coren: homes, teleport requests, combat protection, veinminer, and tree chopper.", NamedTextColor.AQUA));
+        sender.sendMessage(Component.text("Coren: homes, teleport requests, combat protection, veinminer, tree chopper, and ten rings.", NamedTextColor.AQUA));
+        sender.sendMessage(Component.text("Admins: /coren rings [check|repair] [world]", NamedTextColor.GRAY));
         if (sender instanceof Player player) {
             long left = combatRemaining(player.getUniqueId());
             player.sendMessage(left > 0
@@ -636,6 +640,50 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
                     : Component.text("You are not combat tagged.", NamedTextColor.GREEN));
         }
         return true;
+    }
+
+    private void checkRingDistribution(CommandSender sender, World world, boolean repair) {
+        double diameter = world.getWorldBorder().getSize();
+        int target = Math.max(12, Math.min(48, (int) Math.ceil(diameter / 500_000.0)));
+        List<org.bukkit.block.Container> containers = new ArrayList<>();
+        Set<Inventory> seenInventories = Collections.newSetFromMap(new IdentityHashMap<>());
+        int count = 0;
+        Location center = world.getWorldBorder().getCenter();
+        double radius = diameter / 2.0;
+        for (org.bukkit.Chunk chunk : world.getLoadedChunks()) {
+            int minX = chunk.getX() << 4, minZ = chunk.getZ() << 4;
+            if (Math.abs(minX + 8 - center.getX()) > radius + 8 || Math.abs(minZ + 8 - center.getZ()) > radius + 8) continue;
+            for (BlockState state : chunk.getTileEntities()) {
+                if (!(state instanceof org.bukkit.block.Container container)) continue;
+                Material type = state.getType();
+                if (type != Material.CHEST && type != Material.TRAPPED_CHEST && type != Material.BARREL) continue;
+                Inventory inventory = container.getInventory();
+                if (!seenInventories.add(inventory)) continue;
+                containers.add(container);
+                for (ItemStack stack : inventory.getContents()) {
+                    if (stack != null && stack.hasItemMeta()
+                            && stack.getItemMeta().getPersistentDataContainer().has(ringTypeKey, PersistentDataType.STRING)) count += stack.getAmount();
+                }
+            }
+        }
+        int added = 0;
+        if (repair && count < target) {
+            List<RingType> types = List.of(RingType.values());
+            for (int i = count; i < target && i < containers.size(); i++) {
+                org.bukkit.block.Container container = containers.get(i);
+                int empty = container.getInventory().firstEmpty();
+                if (empty < 0) continue;
+                container.getInventory().setItem(empty, createRing(types.get(i % types.size())));
+                container.update(true, false);
+                added++;
+            }
+            count += added;
+        }
+        String status = count >= target ? "meets target" : "below target";
+        sender.sendMessage(Component.text("Ring distribution in " + world.getName() + ": " + count + "/" + target
+                + " rings across " + containers.size() + " loaded chests/barrels (" + status + ").", count >= target ? NamedTextColor.GREEN : NamedTextColor.YELLOW));
+        if (repair) sender.sendMessage(Component.text("Repair placed " + added + " ring(s). Load more chunks inside the border and run repair again if needed.", NamedTextColor.GRAY));
+        sender.sendMessage(Component.text("Target scales with border diameter (12–48 rings). Only currently loaded chunks are scanned to avoid loading the entire world.", NamedTextColor.DARK_GRAY));
     }
 
     private void setHome(Player player, String[] args) {
@@ -1233,7 +1281,12 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         String name = command.getName().toLowerCase(Locale.ROOT);
         List<String> choices = new ArrayList<>();
-        if ((name.equals("veinminer") || name.equals("treechopper")) && args.length == 1) {
+        if (name.equals("coren")) {
+            if (args.length == 1) return List.of("reload", "rings").stream().filter(value -> value.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
+            if (args.length == 2 && args[0].equalsIgnoreCase("rings")) return List.of("check", "repair").stream().filter(value -> value.startsWith(args[1].toLowerCase(Locale.ROOT))).toList();
+            if (args.length == 3 && args[0].equalsIgnoreCase("rings")) return Bukkit.getWorlds().stream().map(World::getName).filter(value -> value.toLowerCase(Locale.ROOT).startsWith(args[2].toLowerCase(Locale.ROOT))).toList();
+        }
+        if ((name.equals("veinminer" || name.equals("treechopper")) && args.length == 1) {
             return List.of("on", "off").stream().filter(option -> option.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
         }
         if (sender instanceof Player player) {
@@ -1288,19 +1341,19 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         GRAVITON("graviton", "Graviton Ring", Material.HEART_OF_THE_SEA, NamedTextColor.DARK_PURPLE,
                 "Melee hits can trigger an area gravity well."),
         WAYFINDER("wayfinder", "Wayfinder Ring", Material.COMPASS, NamedTextColor.GREEN,
-                "Keeps a compass pointed at your last death location."),
+                "Touch a dropped item from another player to trace their approximate location."),
         CINDERFORGE("cinderforge", "Cinderforge Ring", Material.FURNACE, NamedTextColor.GOLD,
                 "Automatically smelts iron, gold, and copper ore drops."),
         GREENHAND("greenhand", "Greenhand Ring", Material.WHEAT_SEEDS, NamedTextColor.GREEN,
-                "Replants mature crops when you have seeds."),
+                "Replants mature crops for free; harvests can duplicate produce."),
         BLASTCORE("blastcore", "Blastcore Ring", Material.FIRE_CHARGE, NamedTextColor.RED,
-                "Melee hits can release a terrain-safe blast wave."),
+                "Melee hits can trigger a destructive blast wave."),
         TNT_LAUNCHER("tnt_launcher", "TNT Launcher Ring", Material.TNT, NamedTextColor.DARK_RED,
-                "Arrows can trigger a terrain-safe explosion."),
+                "Arrow hits can trigger a terrain-breaking explosion."),
         SOUL_REAPER("soul_reaper", "Soul Reaper Ring", Material.SOUL_SAND, NamedTextColor.DARK_PURPLE,
-                "Player kills charge your next melee strike."),
+                "Melee hits have a chance to steal health from your target."),
         RIFT("rift", "Rift Ring", Material.ENDER_PEARL, NamedTextColor.LIGHT_PURPLE,
-                "Melee hits can swap you with your target.");
+                "Melee hits can rend a target with bonus damage and a brief slow.");
 
         private final String id;
         private final String displayName;

@@ -29,6 +29,7 @@ Install the jar in the server's `plugins/` directory and restart. Homes persist 
 | `/treechopper [on|off]` or `/treechop` | Toggle chopping connected logs (up to 64 total per break). Off by default. |
 | `/coren` | Show plugin and combat-tag status. |
 | `/coren reload` | Reload persisted homes (requires `coren.admin`). |
+| `/coren rings [check|repair] [world]` | Check the ring count against a border-scaled target; `repair` adds rings to available chests/barrels in loaded chunks (requires `coren.admin`). |
 
 ## Rings
 
@@ -38,18 +39,26 @@ All ten rings are rare structure-chest loot. Keep a ring anywhere in your invent
 
 - **Surveyor's Echo Ring:** Mining ore with a pickaxe scans loaded terrain within 16 blocks horizontally and 10 vertically, then lists up to five ore locations. 25-second cooldown.
 - **Treasure Ring:** Mining ore with a pickaxe has an 8% chance to drop an ore-themed bonus reward, with rare high-value drops. Inspired by Sword4000's Treasure Pickaxe. Uses existing ores; it does not add world-generation ores.
-- **Wayfinder Ring:** If carried when you die, gives you a compass pointing to your death location after respawn. The compass fades after 10 minutes.
+- **Wayfinder Ring:** Touching a player-dropped item from another carrier reports that carrier’s approximate location (rounded to 100-block coordinates); if they are online in your dimension, your compass points toward them.
 - **Cinderforge Ring:** Automatically smelts raw iron, gold, and copper drops from ore. Silk Touch is left unchanged.
-- **Greenhand Ring:** Replants mature wheat, carrots, potatoes, beetroot, nether wart, or cocoa when you have the seed in your inventory and the placement is allowed.
+- **Greenhand Ring:** Mature wheat, carrots, potatoes, beetroot, nether wart, and cocoa replant for free when block placement is allowed. Each harvest has a 30% chance to duplicate one produce item; seeds are never required.
 
 ### Combat rings
 
 - **Graviton Ring:** A melee hit has a 25% chance to pull nearby players toward you for a short gravity well. 12-second cooldown.
-- **Blastcore Ring:** A melee hit has a 20% chance to release a terrain-safe blast wave that launches nearby players. 14-second cooldown.
-- **TNT Launcher Ring:** An arrow hit has a 20% chance to trigger a terrain-safe area explosion that damages and knocks back nearby players. 16-second cooldown.
-- **Soul Reaper Ring:** Player kills add up to three soul charges. The next melee strike consumes them for bonus damage.
-- **Rift Ring:** A melee hit has a 12% chance to swap you with your target when both destinations are safe. 18-second cooldown.
+- **Blastcore Ring:** A melee hit has a 20% chance to trigger a destructive explosion and blast wave. 14-second cooldown.
+- **TNT Launcher Ring:** An arrow hit has a 20% chance to trigger a terrain-breaking area explosion that damages and knocks back nearby players. 16-second cooldown.
+- **Soul Reaper Ring:** Melee hits have a 25% chance to steal half the final hit damage as health, capped at four hearts per proc.
+- **Rift Ring:** A melee hit has a 15% chance to rend a player for three bonus damage and apply a brief heavy slow. 18-second cooldown.
 
 Click a claimed bed to manage it: teleport, rename (type the new name in chat), or open a delete confirmation. TPA requests do not open a menu automatically: use `/tpaccept` to open one. Requests expire after 30 seconds. The request menu shows the sender's head, name, dimension, and accept/deny buttons. Accepted requests use the five-second warmup.
 
 Dealing or receiving player-vs-player damage applies a 20-second combat tag and cancels an active teleport warmup. Teleports are blocked while tagged. The exact chat phrase `mb all` clears your own active tag. `coren.admin` bypasses combat restrictions; `coren.homes.unlimited` removes the five-home cap.
+
+### Custom ring textures
+
+The supplied ten ring artworks are bundled in the plugin and copied on first start to `plugins/Coren/Coren-Rings-Resource-Pack.zip`. To display the custom inventory icons, install/host that ZIP as your server resource pack and configure the server resource-pack URL (and SHA-1, if configured) in `server.properties` or your server panel. Its SHA-1 is `547cb081a6d2ad321d5fb3f9c236b78e06e2fae9`. The plugin assigns the corresponding custom item models; clients need the pack to render them. The standalone pack is also available as `Coren-Rings-Resource-Pack.zip` in the repository.
+
+### Ring distribution administration
+
+`/coren rings check [world]` compares rings in loaded chest, trapped-chest, and barrel inventories against a target of 12–48 rings, scaled by world-border diameter. `/coren rings repair [world]` fills available empty slots until the target is met or the loaded containers run out. To avoid forcing large worlds to load every chunk (which can stall a server), it scans only chunks that are currently loaded and inside the border. Load/explore additional parts of the border and rerun the command to extend the check/repair.
