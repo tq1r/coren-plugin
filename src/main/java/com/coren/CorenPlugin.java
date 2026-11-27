@@ -669,11 +669,11 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         int added = 0;
         if (repair && count < target) {
             List<RingType> types = List.of(RingType.values());
-            for (int i = count; i < target && i < containers.size(); i++) {
-                org.bukkit.block.Container container = containers.get(i);
+            for (org.bukkit.block.Container container : containers) {
+                if (count + added >= target) break;
                 int empty = container.getInventory().firstEmpty();
                 if (empty < 0) continue;
-                container.getInventory().setItem(empty, createRing(types.get(i % types.size())));
+                container.getInventory().setItem(empty, createRing(types.get((count + added) % types.size())));
                 container.update(true, false);
                 added++;
             }
