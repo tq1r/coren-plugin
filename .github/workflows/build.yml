@@ -68,4 +68,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="coren-build-${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" target/Coren.jar --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Coren build ${GITHUB_RUN_NUMBER}" --notes "Automated Coren Paper plugin build. The jar is compiled against the latest published Paper 26.2 API."
+          gh release create "$tag" target/Coren.jar src/main/resources/Coren-Rings-Resource-Pack.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Coren build ${GITHUB_RUN_NUMBER}" --notes "Automated Coren Paper plugin build. The jar is compiled against the latest published Paper 26.2 API. The matching custom ring resource pack is included as a separate download and is also bundled inside the plugin JAR."
