@@ -1,6 +1,6 @@
 # Coren
 
-Coren is a Paper plugin with homes, teleport requests, PvP combat tags, vein mining, and tree chopping.
+Coren is a Paper plugin with homes, teleport requests, combat tags, vein mining, tree chopping, and ten rare inventory rings.
 
 ## Build
 
@@ -28,17 +28,28 @@ Install the jar in the server's `plugins/` directory and restart. Homes persist 
 | `/veinminer [on|off]` or `/vm` | Toggle mining connected ore blocks (up to 64 total per break). Off by default. |
 | `/treechopper [on|off]` or `/treechop` | Toggle chopping connected logs (up to 64 total per break). Off by default. |
 | `/coren` | Show plugin and combat-tag status. |
-
-## Rare rings
-
-Rare rings can appear in generated structure chest loot. Keep them anywhere in your inventory; duplicate copies do not amplify the effect.
-
-- **Surveyor's Echo Ring:** When mining an ore with a pickaxe, scans nearby loaded terrain (16 blocks horizontally and 10 vertically) and lists up to five nearby ore locations. It has a 25-second cooldown.
-- **Treasure Ring:** Each ore mined with a pickaxe has an 8% chance to drop an ore-themed bonus reward, including rare high-value drops. This is inspired by Sword4000's Treasure Pickaxe; it uses existing ore blocks rather than adding new world-generation ores.
-- **Graviton Ring:** A melee hit has a 25% chance to create a gravity well that pulls nearby players toward the wearer. It has a 12-second cooldown.
-
 | `/coren reload` | Reload persisted homes (requires `coren.admin`). |
 
-Click a claimed bed to manage it: teleport, rename (type the new name in chat), or open a delete confirmation. Requests do not open a menu automatically: use `/tpaccept` to open one. Requests expire after 30 seconds. The request menu shows the sender's head, name, dimension, and accept/deny buttons. Accepted requests use the five-second warmup.
+## Rings
+
+All ten rings are rare structure-chest loot. Keep a ring anywhere in your inventory; duplicate copies do not amplify its effect. Different ring effects can work together.
+
+### Utility rings
+
+- **Surveyor's Echo Ring:** Mining ore with a pickaxe scans loaded terrain within 16 blocks horizontally and 10 vertically, then lists up to five ore locations. 25-second cooldown.
+- **Treasure Ring:** Mining ore with a pickaxe has an 8% chance to drop an ore-themed bonus reward, with rare high-value drops. Inspired by Sword4000's Treasure Pickaxe. Uses existing ores; it does not add world-generation ores.
+- **Wayfinder Ring:** If carried when you die, gives you a compass pointing to your death location after respawn. The compass fades after 10 minutes.
+- **Cinderforge Ring:** Automatically smelts raw iron, gold, and copper drops from ore. Silk Touch is left unchanged.
+- **Greenhand Ring:** Replants mature wheat, carrots, potatoes, beetroot, nether wart, or cocoa when you have the seed in your inventory and the placement is allowed.
+
+### Combat rings
+
+- **Graviton Ring:** A melee hit has a 25% chance to pull nearby players toward you for a short gravity well. 12-second cooldown.
+- **Blastcore Ring:** A melee hit has a 20% chance to release a terrain-safe blast wave that launches nearby players. 14-second cooldown.
+- **TNT Launcher Ring:** An arrow hit has a 20% chance to trigger a terrain-safe area explosion that damages and knocks back nearby players. 16-second cooldown.
+- **Soul Reaper Ring:** Player kills add up to three soul charges. The next melee strike consumes them for bonus damage.
+- **Rift Ring:** A melee hit has a 12% chance to swap you with your target when both destinations are safe. 18-second cooldown.
+
+Click a claimed bed to manage it: teleport, rename (type the new name in chat), or open a delete confirmation. TPA requests do not open a menu automatically: use `/tpaccept` to open one. Requests expire after 30 seconds. The request menu shows the sender's head, name, dimension, and accept/deny buttons. Accepted requests use the five-second warmup.
 
 Dealing or receiving player-vs-player damage applies a 20-second combat tag and cancels an active teleport warmup. Teleports are blocked while tagged. The exact chat phrase `mb all` clears your own active tag. `coren.admin` bypasses combat restrictions; `coren.homes.unlimited` removes the five-home cap.

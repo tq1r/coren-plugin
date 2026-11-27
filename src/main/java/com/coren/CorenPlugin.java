@@ -21,6 +21,7 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.Arrow;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.ExperienceOrb;
@@ -89,6 +90,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     private YamlConfiguration homesYaml;
     private BukkitTask combatDisplayTask;
     private NamespacedKey ringTypeKey;
+    private NamespacedKey wayfinderCompassKey;
     private final Map<UUID, Long> surveyCooldowns = new HashMap<>();
     private final Map<UUID, Long> gravitonCooldowns = new HashMap<>();
     private final Map<UUID, Long> blastcoreCooldowns = new HashMap<>();
@@ -101,6 +103,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     @Override
     public void onEnable() {
         ringTypeKey = new NamespacedKey(this, "ring_type");
+        wayfinderCompassKey = new NamespacedKey(this, "wayfinder_compass");
         homesFile = new File(getDataFolder(), "homes.yml");
         loadHomes();
         loadFeaturePreferences();
@@ -303,14 +306,34 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             deathMarkerExpiry.remove(uuid);
             return;
         }
+        long expiresAt = deathMarkerExpiry.get(uuid);
         Bukkit.getScheduler().runTask(this, () -> {
             if (!player.isOnline()) return;
             ItemStack compass = item(Material.COMPASS, "Wayfinder Compass", NamedTextColor.GREEN,
                     "Last death: " + marker.getBlockX() + ", " + marker.getBlockY() + ", " + marker.getBlockZ(),
                     "Expires in 10 minutes");
+            ItemMeta meta = compass.getItemMeta();
+            meta.getPersistentDataContainer().set(wayfinderCompassKey, PersistentDataType.BYTE, (byte) 1);
+            compass.setItemMeta(meta);
             player.getInventory().addItem(compass);
             if (player.getWorld().equals(marker.getWorld())) player.setCompassTarget(marker);
             player.sendMessage(Component.text("Your last death location is marked by a Wayfinder Compass.", NamedTextColor.GREEN));
+            long delayTicks = Math.max(1L, (expiresAt - System.currentTimeMillis()) / 50L);
+            Bukkit.getScheduler().runTaskLater(this, () -> {
+                if (deathMarkerExpiry.getOrDefault(uuid, 0L) != expiresAt) return;
+                deathMarkers.remove(uuid);
+                deathMarkerExpiry.remove(uuid);
+                if (!player.isOnline()) return;
+                for (int slot = 0; slot < player.getInventory().getSize(); slot++) {
+                    ItemStack item = player.getInventory().getItem(slot);
+                    if (item == null || !item.hasItemMeta()) continue;
+                    if (item.getItemMeta().getPersistentDataContainer().has(wayfinderCompassKey, PersistentDataType.BYTE)) {
+                        player.getInventory().setItem(slot, null);
+                    }
+                }
+                if (player.getWorld().equals(marker.getWorld())) player.setCompassTarget(player.getWorld().getSpawnLocation());
+                player.sendMessage(Component.text("Your Wayfinder Compass has faded.", NamedTextColor.GRAY));
+            }, delayTicks);
         });
     }
 
@@ -396,7 +419,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onTntLauncherHit(ProjectileHitEvent event) {
-        if (!(event.getEntity() instanceof Projectile projectile)
+        if (!(event.getEntity() instanceof Arrow projectile)
                 || !(projectile.getShooter() instanceof Player shooter)
                 || !(event.getHitEntity() instanceof Player)) return;
         if (!hasRing(shooter, RingType.TNT_LAUNCHER)) return;

@@ -4,7 +4,7 @@ main: com.coren.CorenPlugin
 api-version: '26.3'
 author: Coren
 website: https://github.com/tq1r/coren-plugin
-description: DonutSMP-inspired homes, teleport requests, and combat tags.
+description: DonutSMP-inspired homes, teleport requests, combat tags, mining utilities, and rare rings.
 commands:
   home:
     description: Open your homes menu or teleport to a named home.
