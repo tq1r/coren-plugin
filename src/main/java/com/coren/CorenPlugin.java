@@ -99,7 +99,10 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     private BukkitTask combatDisplayTask;
     private BukkitTask nightVisionRefreshTask;
     private BukkitTask ringRepairTask;
+    private BukkitTask updateCheckTask;
     private boolean ringScanInProgress;
+    private volatile int lastStagedBuild;
+    private CorenAutoUpdater autoUpdater;
     private NamespacedKey ringTypeKey;
     private NamespacedKey wayfinderOwnerKey;
     private NamespacedKey wayfinderNameKey;
@@ -122,7 +125,18 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         if (!ringPack.exists()) saveResource("Coren-Rings-Resource-Pack.zip", false);
         homesFile = new File(getDataFolder(), "homes.yml");
         loadHomes();
+        if (!getConfig().contains("updates.auto-download")) {
+            getConfig().set("updates.auto-download", true);
+            saveConfig();
+        }
         loadFeaturePreferences();
+        lastStagedBuild = getConfig().getInt("updates.last-staged-build", 0);
+        autoUpdater = new CorenAutoUpdater(this);
+        if (getConfig().getBoolean("updates.auto-download", true)) {
+            Bukkit.getScheduler().runTaskLaterAsynchronously(this, () -> autoUpdater.checkAndStage(lastStagedBuild, null), 100L);
+            updateCheckTask = Bukkit.getScheduler().runTaskTimerAsynchronously(this,
+                    () -> autoUpdater.checkAndStage(lastStagedBuild, null), 864_000L, 864_000L);
+        }
         for (String name : List.of("home", "sethome", "delhome", "tpa", "tpahere", "tpaccept", "tpdeny", "veinminer", "treechopper", "nv", "coren")) {
             if (getCommand(name) != null) {
                 getCommand(name).setExecutor(this);
@@ -149,7 +163,14 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         if (combatDisplayTask != null) combatDisplayTask.cancel();
         if (nightVisionRefreshTask != null) nightVisionRefreshTask.cancel();
         if (ringRepairTask != null) ringRepairTask.cancel();
+        if (updateCheckTask != null) updateCheckTask.cancel();
         saveHomes();
+    }
+
+    void recordStagedBuild(int build) {
+        lastStagedBuild = build;
+        getConfig().set("updates.last-staged-build", build);
+        saveConfig();
     }
 
     private void loadHomes() {
@@ -658,6 +679,19 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     }
 
     private boolean corenCommand(CommandSender sender, String[] args) {
+        if (args.length > 0 && args[0].equalsIgnoreCase("update")) {
+            if (!sender.hasPermission("coren.admin")) {
+                sender.sendMessage(Component.text("You do not have permission.", NamedTextColor.RED));
+                return true;
+            }
+            if (args.length > 1) {
+                sender.sendMessage(Component.text("Usage: /coren update", NamedTextColor.RED));
+                return true;
+            }
+            int stagedBuild = getConfig().getInt("updates.last-staged-build", 0);
+            Bukkit.getScheduler().runTaskAsynchronously(this, () -> autoUpdater.checkAndStage(stagedBuild, sender));
+            return true;
+        }
         if (args.length > 0 && args[0].equalsIgnoreCase("rings")) {
             if (!sender.hasPermission("coren.admin")) {
                 sender.sendMessage(Component.text("You do not have permission.", NamedTextColor.RED));
@@ -687,7 +721,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             return true;
         }
         sender.sendMessage(Component.text("Coren: homes, teleport requests, combat protection, veinminer, tree chopper, and ten rings.", NamedTextColor.AQUA));
-        sender.sendMessage(Component.text("Admins: /coren rings [check|repair] [world]", NamedTextColor.GRAY));
+        sender.sendMessage(Component.text("Admins: /coren rings [check|repair] [world], /coren update", NamedTextColor.GRAY));
         if (sender instanceof Player player) {
             long left = combatRemaining(player.getUniqueId());
             player.sendMessage(left > 0
@@ -1434,7 +1468,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         String name = command.getName().toLowerCase(Locale.ROOT);
         List<String> choices = new ArrayList<>();
         if (name.equals("coren")) {
-            if (args.length == 1) return List.of("reload", "rings").stream().filter(value -> value.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
+            if (args.length == 1) return List.of("reload", "rings", "update").stream().filter(value -> value.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
             if (args.length == 2 && args[0].equalsIgnoreCase("rings")) return List.of("check", "repair").stream().filter(value -> value.startsWith(args[1].toLowerCase(Locale.ROOT))).toList();
             if (args.length == 3 && args[0].equalsIgnoreCase("rings")) return Bukkit.getWorlds().stream().map(World::getName).filter(value -> value.toLowerCase(Locale.ROOT).startsWith(args[2].toLowerCase(Locale.ROOT))).toList();
         }

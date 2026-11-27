@@ -47,6 +47,7 @@ jobs:
         shell: bash
         run: |
           set +e
+          printf 'build=%s\n' "$GITHUB_RUN_NUMBER" > src/main/resources/build.properties
           mvn --batch-mode --no-transfer-progress -Dpaper.api.version=${{ steps.paper-api.outputs.version }} clean package > build.log 2>&1
           result=$?
           cat build.log

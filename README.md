@@ -10,7 +10,11 @@ Coren is a Paper plugin with homes, teleport requests, combat tags, vein mining,
 - Build: `mvn clean package`
 - Output: `target/Coren.jar`
 
-Install the jar in the server's `plugins/` directory and restart. Homes persist in `plugins/Coren/homes.yml`; Veinminer and tree chopper preferences persist in `plugins/Coren/config.yml`.
+Install the jar in the server's `plugins/` directory and restart. Homes persist in `plugins/Coren/homes.yml`; player preferences and updater settings persist in `plugins/Coren/config.yml`.
+
+## Automatic updates
+
+Coren checks the latest public GitHub release on startup and every 12 hours. When a newer release is available, it validates the downloaded Coren JAR and stages it in `plugins/update/Coren.jar` for Bukkit/Paper to install on the next server restart; it never hot-swaps a running plugin. The default is enabled. Set `updates.auto-download: false` in `plugins/Coren/config.yml` to disable automatic downloads; `/coren update` remains available to admins for a manual check.
 
 ## Commands
 
@@ -30,6 +34,7 @@ Install the jar in the server's `plugins/` directory and restart. Homes persist 
 | `/nv [on|off]` | Toggle night vision; the setting persists across relogs and server restarts. |
 | `/coren` | Show plugin and combat-tag status. |
 | `/coren reload` | Reload persisted homes (requires `coren.admin`). |
+| `/coren update` | Manually check GitHub for a newer Coren release and stage it (requires `coren.admin`). |
 | `/coren rings [check|repair] [world]` | Scan generated chunks inside the border against a border-scaled ring target; `repair` adds rings to eligible chests/barrels (requires `coren.admin`). |
 
 ## Rings
