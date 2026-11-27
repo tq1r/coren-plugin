@@ -27,6 +27,7 @@ Install the jar in the server's `plugins/` directory and restart. Homes persist 
 | `/tpdeny [player]` | Deny an incoming request. |
 | `/veinminer [on|off]` or `/vm` | Toggle mining connected ore blocks (up to 64 total per break). Off by default. |
 | `/treechopper [on|off]` or `/treechop` | Toggle chopping connected logs (up to 64 total per break). Off by default. |
+| `/nv [on|off]` | Toggle night vision; the setting persists across relogs and server restarts. |
 | `/coren` | Show plugin and combat-tag status. |
 | `/coren reload` | Reload persisted homes (requires `coren.admin`). |
 | `/coren rings [check|repair] [world]` | Check the ring count against a border-scaled target; `repair` adds rings to available chests/barrels in loaded chunks (requires `coren.admin`). |
@@ -62,3 +63,8 @@ The supplied ten ring artworks are bundled in the plugin and copied on first sta
 ### Ring distribution administration
 
 `/coren rings check [world]` compares rings in loaded chest, trapped-chest, and barrel inventories against a target of 12–48 rings, scaled by world-border diameter. `/coren rings repair [world]` fills available empty slots until the target is met or the loaded containers run out. To avoid forcing large worlds to load every chunk (which can stall a server), it scans only chunks that are currently loaded and inside the border. Load/explore additional parts of the border and rerun the command to extend the check/repair.
+
+
+## Geyser compatibility
+
+Gameplay commands and potion effects use Paper/Bukkit APIs rather than Java-client-only commands or packets. `/nv` uses the standard night-vision effect and is usable by Java and Geyser/Bedrock players. Custom ring item models still require a compatible client resource pack setup; Bedrock clients may need the pack configured through Geyser separately.

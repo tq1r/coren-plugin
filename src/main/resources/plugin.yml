@@ -36,6 +36,9 @@ commands:
     description: Toggle chopping connected logs.
     usage: /treechopper [on|off]
     aliases: [treechop, chop]
+  nv:
+    description: Toggle persistent night vision.
+    usage: /nv [on|off]
   coren:
     description: Coren plugin information and combat status.
     usage: /coren [reload|rings [check|repair] [world]]
