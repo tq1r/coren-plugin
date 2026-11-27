@@ -1,0 +1,754 @@
+package com.coren;
+
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.title.Title;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.bukkit.World;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandExecutor;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.TabCompleter;
+import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.Player;
+import org.bukkit.entity.Projectile;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.player.AsyncPlayerChatEvent;
+import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.inventory.meta.SkullMeta;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitTask;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.time.Duration;
+
+public final class CorenPlugin extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
+    private static final int HOME_LIMIT = 5;
+    private static final long COMBAT_MILLIS = TimeUnit.SECONDS.toMillis(20);
+    private static final long REQUEST_TICKS = 60L * 20L;
+    private static final int[] HOME_SLOTS = {10, 11, 12, 13, 14};
+
+    private final Map<UUID, LinkedHashMap<String, Home>> homes = new HashMap<>();
+    private final Map<UUID, Long> combatUntil = new HashMap<>();
+    private final Map<UUID, BukkitTask> warmups = new HashMap<>();
+    private final Map<UUID, Request> incoming = new HashMap<>();
+    private final Map<UUID, String> renamePrompts = new ConcurrentHashMap<>();
+    private File homesFile;
+    private YamlConfiguration homesYaml;
+    private BukkitTask combatDisplayTask;
+
+    @Override
+    public void onEnable() {
+        homesFile = new File(getDataFolder(), "homes.yml");
+        loadHomes();
+        for (String name : List.of("home", "sethome", "delhome", "tpa", "tpahere", "tpaccept", "tpdeny", "coren")) {
+            if (getCommand(name) != null) {
+                getCommand(name).setExecutor(this);
+                getCommand(name).setTabCompleter(this);
+            }
+        }
+        getServer().getPluginManager().registerEvents(this, this);
+        combatDisplayTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            for (Player player : Bukkit.getOnlinePlayers()) {
+                long remaining = combatRemaining(player.getUniqueId());
+                if (remaining > 0 && !warmups.containsKey(player.getUniqueId())) {
+                    player.sendActionBar(Component.text("⚔ Combat tagged • " + remaining + "s", NamedTextColor.RED));
+                }
+            }
+        }, 20L, 20L);
+        getLogger().info("Coren enabled — homes, TPA, and combat tags are ready.");
+    }
+
+    @Override
+    public void onDisable() {
+        warmups.values().forEach(BukkitTask::cancel);
+        warmups.clear();
+        if (combatDisplayTask != null) combatDisplayTask.cancel();
+        saveHomes();
+    }
+
+    private void loadHomes() {
+        if (!getDataFolder().exists() && !getDataFolder().mkdirs()) {
+            getLogger().warning("Could not create plugin data folder.");
+        }
+        homesYaml = YamlConfiguration.loadConfiguration(homesFile);
+        ConfigurationSection players = homesYaml.getConfigurationSection("players");
+        if (players == null) return;
+        for (String uuidText : players.getKeys(false)) {
+            try {
+                UUID uuid = UUID.fromString(uuidText);
+                ConfigurationSection playerHomes = players.getConfigurationSection(uuidText);
+                if (playerHomes == null) continue;
+                LinkedHashMap<String, Home> loaded = new LinkedHashMap<>();
+                for (String key : playerHomes.getKeys(false)) {
+                    ConfigurationSection section = playerHomes.getConfigurationSection(key);
+                    if (section == null) continue;
+                    String worldName = section.getString("world", "");
+                    World world = Bukkit.getWorld(worldName);
+                    if (world == null) continue;
+                    Location location = new Location(world, section.getDouble("x"), section.getDouble("y"), section.getDouble("z"),
+                            (float) section.getDouble("yaw"), (float) section.getDouble("pitch"));
+                    loaded.put(key.toLowerCase(Locale.ROOT), new Home(section.getString("name", key), location));
+                }
+                if (!loaded.isEmpty()) homes.put(uuid, loaded);
+            } catch (IllegalArgumentException ignored) {
+                getLogger().warning("Skipping invalid homes owner UUID: " + uuidText);
+            }
+        }
+    }
+
+    private void saveHomes() {
+        if (homesYaml == null) return;
+        homesYaml.set("players", null);
+        homes.forEach((uuid, playerHomes) -> playerHomes.forEach((key, home) -> {
+            String path = "players." + uuid + "." + key;
+            homesYaml.set(path + ".name", home.name);
+            homesYaml.set(path + ".world", home.location.getWorld().getName());
+            homesYaml.set(path + ".x", home.location.getX());
+            homesYaml.set(path + ".y", home.location.getY());
+            homesYaml.set(path + ".z", home.location.getZ());
+            homesYaml.set(path + ".yaw", home.location.getYaw());
+            homesYaml.set(path + ".pitch", home.location.getPitch());
+        }));
+        try {
+            homesYaml.save(homesFile);
+        } catch (IOException exception) {
+            getLogger().severe("Could not save homes: " + exception.getMessage());
+        }
+    }
+
+    @Override
+    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        String cmd = command.getName().toLowerCase(Locale.ROOT);
+        if (cmd.equals("coren")) return corenCommand(sender, args);
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage("This command can only be used in-game.");
+            return true;
+        }
+        switch (cmd) {
+            case "home" -> {
+                if (args.length == 0) openHomes(player);
+                else teleportHome(player, args[0]);
+            }
+            case "sethome" -> setHome(player, args);
+            case "delhome" -> deleteHome(player, args);
+            case "tpa" -> createRequest(player, args, false);
+            case "tpahere" -> createRequest(player, args, true);
+            case "tpaccept" -> acceptCommand(player, args);
+            case "tpdeny" -> denyCommand(player, args);
+            default -> player.sendMessage(Component.text("Unknown Coren command.", NamedTextColor.RED));
+        }
+        return true;
+    }
+
+    private boolean corenCommand(CommandSender sender, String[] args) {
+        if (args.length > 0 && args[0].equalsIgnoreCase("reload")) {
+            if (!sender.hasPermission("coren.admin")) {
+                sender.sendMessage(Component.text("You do not have permission.", NamedTextColor.RED));
+                return true;
+            }
+            homes.clear();
+            loadHomes();
+            sender.sendMessage(Component.text("Coren homes reloaded.", NamedTextColor.GREEN));
+            return true;
+        }
+        sender.sendMessage(Component.text("Coren • Homes, teleport requests, and combat protection", NamedTextColor.AQUA));
+        if (sender instanceof Player player) {
+            long left = combatRemaining(player.getUniqueId());
+            player.sendMessage(left > 0
+                    ? Component.text("Combat tag: " + left + "s remaining. Say 'mb all' to clear your tag.", NamedTextColor.RED)
+                    : Component.text("You are not combat tagged.", NamedTextColor.GREEN));
+        }
+        return true;
+    }
+
+    private void setHome(Player player, String[] args) {
+        if (args.length != 1 || !validHomeName(args[0])) {
+            player.sendMessage(Component.text("Usage: /sethome <name> (1–16 letters, numbers, _ or -)", NamedTextColor.RED));
+            return;
+        }
+        String key = args[0].toLowerCase(Locale.ROOT);
+        LinkedHashMap<String, Home> playerHomes = homes.computeIfAbsent(player.getUniqueId(), ignored -> new LinkedHashMap<>());
+        if (!playerHomes.containsKey(key) && playerHomes.size() >= (player.hasPermission("coren.homes.unlimited") ? Integer.MAX_VALUE : HOME_LIMIT)) {
+            player.sendMessage(Component.text("You already have five homes. Delete one before adding another.", NamedTextColor.RED));
+            return;
+        }
+        playerHomes.put(key, new Home(args[0], player.getLocation().clone()));
+        saveHomes();
+        player.sendMessage(Component.text("Home '" + args[0] + "' saved.", NamedTextColor.GREEN));
+        play(player, Sound.BLOCK_NOTE_BLOCK_PLING, 0.8f, 1.3f);
+    }
+
+    private void deleteHome(Player player, String[] args) {
+        if (args.length != 1) {
+            player.sendMessage(Component.text("Usage: /delhome <name>", NamedTextColor.RED));
+            return;
+        }
+        LinkedHashMap<String, Home> playerHomes = homes.get(player.getUniqueId());
+        String key = args[0].toLowerCase(Locale.ROOT);
+        if (playerHomes == null || playerHomes.remove(key) == null) {
+            player.sendMessage(Component.text("You don't have a home named '" + args[0] + "'.", NamedTextColor.RED));
+            return;
+        }
+        if (playerHomes.isEmpty()) homes.remove(player.getUniqueId());
+        saveHomes();
+        player.sendMessage(Component.text("Home '" + args[0] + "' deleted.", NamedTextColor.GREEN));
+        play(player, Sound.BLOCK_NOTE_BLOCK_BASS, 0.55f, 1.1f);
+    }
+
+    private boolean validHomeName(String name) {
+        return name.length() >= 1 && name.length() <= 16 && name.matches("[A-Za-z0-9_-]+");
+    }
+
+    private void teleportHome(Player player, String name) {
+        Home home = getHome(player.getUniqueId(), name);
+        if (home == null) {
+            player.sendMessage(Component.text("No home named '" + name + "'. Use /homes to see your homes.", NamedTextColor.RED));
+            return;
+        }
+        beginWarmup(player, home.location, "home '" + home.name + "'");
+    }
+
+    private Home getHome(UUID owner, String name) {
+        Map<String, Home> playerHomes = homes.get(owner);
+        return playerHomes == null ? null : playerHomes.get(name.toLowerCase(Locale.ROOT));
+    }
+
+    private void openHomes(Player player) {
+        HomesHolder holder = new HomesHolder(player.getUniqueId());
+        Inventory inventory = Bukkit.createInventory(holder, 27, Component.text("✦  YOUR HOMES  ✦", NamedTextColor.AQUA));
+        frame(inventory, Material.BLACK_STAINED_GLASS_PANE);
+        inventory.setItem(4, item(Material.RECOVERY_COMPASS, "Your home base", NamedTextColor.AQUA,
+                "Five personal destinations", "Blue beds are saved homes", "Gray beds are open slots"));
+        LinkedHashMap<String, Home> playerHomes = homes.get(player.getUniqueId());
+        List<Home> saved = playerHomes == null ? List.of() : new ArrayList<>(playerHomes.values());
+        for (int i = 0; i < HOME_SLOTS.length; i++) {
+            Home home = i < saved.size() ? saved.get(i) : null;
+            if (home == null) {
+                inventory.setItem(HOME_SLOTS[i], item(Material.GRAY_BED, "Open slot " + (i + 1), NamedTextColor.GRAY,
+                        "Not claimed yet", "Use /sethome <name> to save a spot"));
+            } else {
+                holder.slotHomes.put(HOME_SLOTS[i], home.name);
+                inventory.setItem(HOME_SLOTS[i], item(Material.BLUE_BED, home.name, NamedTextColor.AQUA,
+                        "Saved destination", locationLabel(home.location), "Click to manage this home"));
+            }
+        }
+        inventory.setItem(22, item(Material.WRITABLE_BOOK, "Home guide", NamedTextColor.YELLOW,
+                "Create: /sethome <name>", "Quick travel: /home <name>", "Five-second warmup cancels if you move"));
+        player.openInventory(inventory);
+        play(player, Sound.BLOCK_CHEST_OPEN, 0.65f, 1.15f);
+    }
+
+    private void openHomeDetails(Player player, String name) {
+        Home home = getHome(player.getUniqueId(), name);
+        if (home == null) { openHomes(player); return; }
+        Inventory inventory = Bukkit.createInventory(new HomeHolder(player.getUniqueId(), name), 27,
+                Component.text("✦  " + home.name.toUpperCase(Locale.ROOT) + "  ✦", NamedTextColor.AQUA));
+        frame(inventory, Material.BLACK_STAINED_GLASS_PANE);
+        inventory.setItem(4, item(Material.BLUE_BED, home.name, NamedTextColor.AQUA,
+                locationLabel(home.location), "Choose an action below"));
+        inventory.setItem(11, item(Material.ENDER_PEARL, "Teleport", NamedTextColor.GREEN,
+                "Begin a 5-second warmup", "Stay still until the chime"));
+        inventory.setItem(13, item(Material.NAME_TAG, "Rename home", NamedTextColor.YELLOW,
+                "Choose a new name", "You will enter it in chat"));
+        inventory.setItem(15, item(Material.BARRIER, "Delete home", NamedTextColor.RED,
+                "Permanently remove this destination"));
+        inventory.setItem(22, item(Material.ARROW, "Back to homes", NamedTextColor.GRAY, "Return to your home slots"));
+        player.openInventory(inventory);
+        play(player, Sound.UI_BUTTON_CLICK, 0.55f, 1.15f);
+    }
+
+    private void openDeleteConfirm(Player player, String name) {
+        Inventory inventory = Bukkit.createInventory(new ConfirmHolder(player.getUniqueId(), name), 27,
+                Component.text("DELETE HOME?", NamedTextColor.RED));
+        frame(inventory, Material.RED_STAINED_GLASS_PANE);
+        inventory.setItem(13, item(Material.BLUE_BED, name, NamedTextColor.AQUA,
+                "This action cannot be undone"));
+        inventory.setItem(11, item(Material.LIME_STAINED_GLASS_PANE, "Confirm delete", NamedTextColor.GREEN,
+                "Remove this home permanently"));
+        inventory.setItem(15, item(Material.RED_STAINED_GLASS_PANE, "Keep home", NamedTextColor.RED,
+                "Go back without deleting"));
+        player.openInventory(inventory);
+        play(player, Sound.BLOCK_NOTE_BLOCK_BASS, 0.55f, 0.75f);
+    }
+
+    private void requestHomeRename(Player player, String oldName) {
+        player.closeInventory();
+        renamePrompts.put(player.getUniqueId(), oldName);
+        player.sendMessage(Component.text("Type a new home name in chat, or type 'cancel'.", NamedTextColor.YELLOW));
+    }
+
+    @EventHandler
+    public void onChat(AsyncPlayerChatEvent event) {
+        Player player = event.getPlayer();
+        String message = event.getMessage().trim();
+        String oldName = renamePrompts.remove(player.getUniqueId());
+        if (oldName != null) {
+            event.setCancelled(true);
+            Bukkit.getScheduler().runTask(this, () -> {
+                if (message.equalsIgnoreCase("cancel")) {
+                    player.sendMessage(Component.text("Rename cancelled.", NamedTextColor.GRAY));
+                    return;
+                }
+                if (!validHomeName(message)) {
+                    player.sendMessage(Component.text("Invalid name. Use 1–16 letters, numbers, _ or -. Open the home menu and try again.", NamedTextColor.RED));
+                    return;
+                }
+                LinkedHashMap<String, Home> playerHomes = homes.get(player.getUniqueId());
+                Home home = playerHomes == null ? null : playerHomes.remove(oldName.toLowerCase(Locale.ROOT));
+                if (home == null) {
+                    player.sendMessage(Component.text("That home no longer exists.", NamedTextColor.RED));
+                    return;
+                }
+                String newKey = message.toLowerCase(Locale.ROOT);
+                if (!newKey.equals(oldName.toLowerCase(Locale.ROOT)) && playerHomes.containsKey(newKey)) {
+                    playerHomes.put(oldName.toLowerCase(Locale.ROOT), home);
+                    player.sendMessage(Component.text("You already have a home with that name.", NamedTextColor.RED));
+                    return;
+                }
+                playerHomes.put(newKey, new Home(message, home.location));
+                saveHomes();
+                player.sendMessage(Component.text("Home renamed to '" + message + "'.", NamedTextColor.GREEN));
+                play(player, Sound.BLOCK_ANVIL_USE, 0.45f, 1.6f);
+            });
+            return;
+        }
+        if (message.equalsIgnoreCase("mb all")) {
+            Bukkit.getScheduler().runTask(this, () -> {
+                if (combatUntil.remove(player.getUniqueId()) != null) {
+                    player.sendMessage(Component.text("Your combat tag has been cleared.", NamedTextColor.GREEN));
+                    player.sendActionBar(Component.text("✦  COMBAT TAG CLEARED  ✦", NamedTextColor.GREEN));
+                    player.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, player.getLocation().clone().add(0, 1, 0), 12, 0.4, 0.55, 0.4, 0.02);
+                    play(player, Sound.BLOCK_NOTE_BLOCK_CHIME, 0.7f, 1.35f);
+                }
+            });
+        }
+    }
+
+    private void createRequest(Player requester, String[] args, boolean here) {
+        if (args.length != 1) {
+            requester.sendMessage(Component.text("Usage: /" + (here ? "tpahere" : "tpa") + " <player>", NamedTextColor.RED));
+            return;
+        }
+        Player target = findOnlinePlayer(args[0]);
+        if (target == null) {
+            requester.sendMessage(Component.text("That player is not online.", NamedTextColor.RED));
+            return;
+        }
+        if (target.equals(requester)) {
+            requester.sendMessage(Component.text("You can't send a teleport request to yourself.", NamedTextColor.RED));
+            return;
+        }
+        if (combatRemaining(requester.getUniqueId()) > 0 && !requester.hasPermission("coren.admin")) {
+            sendCombatDenied(requester);
+            return;
+        }
+        Request previous = incoming.get(target.getUniqueId());
+        if (previous != null && previous.requester.equals(requester.getUniqueId())) {
+            requester.sendMessage(Component.text("You already have a pending request with that player.", NamedTextColor.YELLOW));
+            return;
+        }
+        if (previous != null) {
+            requester.sendMessage(Component.text(target.getName() + " already has a pending request. Try again shortly.", NamedTextColor.RED));
+            return;
+        }
+        Request request = new Request(requester.getUniqueId(), target.getUniqueId(), here, System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(60));
+        incoming.put(target.getUniqueId(), request);
+        requester.sendMessage(Component.text((here ? "Teleport-here request sent to " : "Teleport request sent to ") + target.getName() + ".", NamedTextColor.GREEN));
+        target.sendMessage(Component.text(requester.getName() + (here ? " wants you to teleport to them." : " wants to teleport to you."), NamedTextColor.AQUA));
+        target.sendMessage(Component.text("Use /tpaccept or /tpdeny, or click a button below. Expires in 60 seconds.", NamedTextColor.GRAY));
+        openRequest(target, request);
+        Bukkit.getScheduler().runTaskLater(this, () -> {
+            if (incoming.get(target.getUniqueId()) == request) {
+                incoming.remove(target.getUniqueId());
+                if (target.isOnline()) target.sendMessage(Component.text("Teleport request expired.", NamedTextColor.GRAY));
+                Player onlineRequester = Bukkit.getPlayer(requester.getUniqueId());
+                if (onlineRequester != null) onlineRequester.sendMessage(Component.text("Your teleport request expired.", NamedTextColor.GRAY));
+            }
+        }, REQUEST_TICKS);
+    }
+
+    private Player findOnlinePlayer(String name) {
+        for (Player player : Bukkit.getOnlinePlayers()) if (player.getName().equalsIgnoreCase(name)) return player;
+        for (Player player : Bukkit.getOnlinePlayers()) if (player.getName().toLowerCase(Locale.ROOT).startsWith(name.toLowerCase(Locale.ROOT))) return player;
+        return null;
+    }
+
+    private void acceptCommand(Player player, String[] args) {
+        Request request = incoming.get(player.getUniqueId());
+        if (args.length > 1) {
+            player.sendMessage(Component.text("Usage: /tpaccept [player]", NamedTextColor.RED));
+            return;
+        }
+        if (request == null || (args.length == 1 && !requesterMatches(request, args[0]))) {
+            player.sendMessage(Component.text("You have no matching teleport requests.", NamedTextColor.RED));
+            return;
+        }
+        if (args.length == 0) { openRequest(player, request); return; }
+        acceptRequest(player, request);
+    }
+
+    private boolean requesterMatches(Request request, String name) {
+        Player requester = Bukkit.getPlayer(request.requester);
+        return requester != null && requester.getName().equalsIgnoreCase(name);
+    }
+
+    private void denyCommand(Player player, String[] args) {
+        if (args.length > 1) {
+            player.sendMessage(Component.text("Usage: /tpdeny [player]", NamedTextColor.RED));
+            return;
+        }
+        Request request = incoming.get(player.getUniqueId());
+        if (request == null || (args.length == 1 && !requesterMatches(request, args[0]))) {
+            player.sendMessage(Component.text("You have no matching teleport requests.", NamedTextColor.RED));
+            return;
+        }
+        denyRequest(player, request);
+    }
+
+    private void openRequest(Player receiver, Request request) {
+        Player requester = Bukkit.getPlayer(request.requester);
+        if (requester == null) {
+            incoming.remove(receiver.getUniqueId());
+            receiver.sendMessage(Component.text("That player is no longer online.", NamedTextColor.RED));
+            return;
+        }
+        Inventory inventory = Bukkit.createInventory(new RequestHolder(receiver.getUniqueId(), request), 27,
+                Component.text("✦  TELEPORT REQUEST  ✦", NamedTextColor.AQUA));
+        frame(inventory, Material.BLACK_STAINED_GLASS_PANE);
+        ItemStack head = new ItemStack(Material.PLAYER_HEAD);
+        SkullMeta skull = (SkullMeta) head.getItemMeta();
+        skull.setOwningPlayer(requester);
+        skull.displayName(Component.text(requester.getName(), NamedTextColor.GOLD));
+        skull.lore(List.of(Component.text(request.here ? "Wants you to teleport to them" : "Wants to teleport to you", NamedTextColor.GRAY),
+                Component.text("Dimension: " + dimensionName(requester.getWorld()), NamedTextColor.DARK_GRAY),
+                Component.text("Click green to accept, red to deny", NamedTextColor.GRAY)));
+        head.setItemMeta(skull);
+        inventory.setItem(13, head);
+        inventory.setItem(11, item(Material.LIME_STAINED_GLASS_PANE, "Accept request", NamedTextColor.GREEN,
+                "Allow this teleport", "The traveler has a 5-second warmup"));
+        inventory.setItem(15, item(Material.RED_STAINED_GLASS_PANE, "Deny request", NamedTextColor.RED,
+                "Decline this teleport"));
+        receiver.openInventory(inventory);
+        play(receiver, Sound.BLOCK_NOTE_BLOCK_CHIME, 0.6f, 1.35f);
+    }
+
+    private void acceptRequest(Player receiver, Request request) {
+        if (incoming.get(receiver.getUniqueId()) != request) return;
+        Player requester = Bukkit.getPlayer(request.requester);
+        incoming.remove(receiver.getUniqueId());
+        receiver.closeInventory();
+        if (requester == null) {
+            receiver.sendMessage(Component.text("That player is no longer online.", NamedTextColor.RED));
+            return;
+        }
+        if (combatRemaining(receiver.getUniqueId()) > 0 && !receiver.hasPermission("coren.admin")) {
+            sendCombatDenied(receiver);
+            requester.sendMessage(Component.text("The request was accepted, but the receiver is combat tagged.", NamedTextColor.RED));
+            return;
+        }
+        if (combatRemaining(requester.getUniqueId()) > 0 && !requester.hasPermission("coren.admin")) {
+            sendCombatDenied(requester);
+            receiver.sendMessage(Component.text("The requester is combat tagged; teleport cancelled.", NamedTextColor.RED));
+            return;
+        }
+        Player traveler = request.here ? receiver : requester;
+        Player destination = request.here ? requester : receiver;
+        receiver.sendMessage(Component.text("Teleport request accepted.", NamedTextColor.GREEN));
+        requester.sendMessage(Component.text("Teleport request accepted.", NamedTextColor.GREEN));
+        beginWarmup(traveler, destination.getLocation().clone(), "to " + destination.getName());
+    }
+
+    private void denyRequest(Player receiver, Request request) {
+        if (incoming.get(receiver.getUniqueId()) != request) return;
+        incoming.remove(receiver.getUniqueId());
+        receiver.closeInventory();
+        receiver.sendMessage(Component.text("Teleport request denied.", NamedTextColor.RED));
+        Player requester = Bukkit.getPlayer(request.requester);
+        if (requester != null) requester.sendMessage(Component.text(receiver.getName() + " denied your teleport request.", NamedTextColor.RED));
+    }
+
+    private void beginWarmup(Player player, Location destination, String description) {
+        if (combatRemaining(player.getUniqueId()) > 0 && !player.hasPermission("coren.admin")) {
+            sendCombatDenied(player);
+            return;
+        }
+        cancelWarmup(player, false);
+        Location start = player.getLocation().clone();
+        final int[] seconds = {5};
+        BukkitTask task = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            if (!player.isOnline()) { cancelWarmup(player, false); return; }
+            if (seconds[0] <= 0) {
+                BukkitTask active = warmups.remove(player.getUniqueId());
+                if (active != null) active.cancel();
+                warmupStarts.remove(player.getUniqueId());
+                player.teleportAsync(destination).thenAccept(success -> Bukkit.getScheduler().runTask(this, () -> {
+                    if (success && player.isOnline()) {
+                        Location arrived = player.getLocation().clone().add(0, 1, 0);
+                        player.getWorld().spawnParticle(Particle.PORTAL, arrived, 48, 0.45, 0.8, 0.45, 0.18);
+                        player.getWorld().spawnParticle(Particle.END_ROD, arrived, 18, 0.35, 0.65, 0.35, 0.04);
+                        player.sendMessage(Component.text("Teleported " + description + ".", NamedTextColor.GREEN));
+                        player.showTitle(Title.title(Component.text("Welcome home", NamedTextColor.AQUA),
+                                Component.text(description, NamedTextColor.GRAY),
+                                Title.Times.times(Duration.ofMillis(150), Duration.ofMillis(1200), Duration.ofMillis(350))));
+                        play(player, Sound.ENTITY_PLAYER_LEVELUP, 0.5f, 1.25f);
+                        play(player, Sound.ENTITY_ENDERMAN_TELEPORT, 0.75f, 1.0f);
+                    } else if (player.isOnline()) {
+                        player.sendMessage(Component.text("Teleport failed. Try again in a moment.", NamedTextColor.RED));
+                        play(player, Sound.BLOCK_NOTE_BLOCK_BASS, 0.6f, 0.7f);
+                    }
+                }));
+                return;
+            }
+            player.sendActionBar(Component.text("✦  Teleporting in " + seconds[0] + "s  ✦", NamedTextColor.AQUA));
+            player.showTitle(Title.title(Component.text(String.valueOf(seconds[0]), NamedTextColor.AQUA),
+                    Component.text("Stay still to teleport", NamedTextColor.GRAY),
+                    Title.Times.times(Duration.ZERO, Duration.ofMillis(850), Duration.ofMillis(100))));
+            Location visual = player.getLocation().clone().add(0, 0.15, 0);
+            player.getWorld().spawnParticle(Particle.PORTAL, visual, 12 + (5 - seconds[0]) * 3,
+                    0.35, 0.15, 0.35, 0.08);
+            player.getWorld().spawnParticle(Particle.END_ROD, visual, 3, 0.28, 0.35, 0.28, 0.01);
+            play(player, Sound.BLOCK_NOTE_BLOCK_PLING, 0.55f, 0.75f + (5 - seconds[0]) * 0.15f);
+            seconds[0]--;
+        }, 0L, 20L);
+        warmups.put(player.getUniqueId(), task);
+        warmupStarts.put(player.getUniqueId(), start);
+    }
+
+    private final Map<UUID, Location> warmupStarts = new HashMap<>();
+
+    private void cancelWarmup(Player player, boolean message) {
+        BukkitTask task = warmups.remove(player.getUniqueId());
+        if (task != null) task.cancel();
+        warmupStarts.remove(player.getUniqueId());
+        if (message && task != null) {
+            player.sendActionBar(Component.text("Teleport cancelled — you moved.", NamedTextColor.RED));
+            player.showTitle(Title.title(Component.text("Cancelled", NamedTextColor.RED),
+                    Component.text("You moved before the teleport completed", NamedTextColor.GRAY),
+                    Title.Times.times(Duration.ZERO, Duration.ofMillis(900), Duration.ofMillis(200))));
+            play(player, Sound.BLOCK_NOTE_BLOCK_BASS, 0.65f, 0.65f);
+        }
+    }
+
+    @EventHandler
+    public void onMove(PlayerMoveEvent event) {
+        Location from = event.getFrom(), to = event.getTo();
+        if (to == null || (from.getBlockX() == to.getBlockX() && from.getBlockY() == to.getBlockY()
+                && from.getBlockZ() == to.getBlockZ() && from.getWorld().equals(to.getWorld()))) return;
+        Player player = event.getPlayer();
+        Location start = warmupStarts.get(player.getUniqueId());
+        if (start != null && (start.getWorld() != to.getWorld() || start.getBlockX() != to.getBlockX()
+                || start.getBlockY() != to.getBlockY() || start.getBlockZ() != to.getBlockZ())) cancelWarmup(player, true);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onDamage(EntityDamageByEntityEvent event) {
+        if (!(event.getEntity() instanceof Player victim)) return;
+        Player attacker = playerDamager(event.getDamager());
+        if (attacker == null || attacker.equals(victim)) return;
+        tagCombat(victim);
+        tagCombat(attacker);
+        cancelWarmup(victim, true);
+        cancelWarmup(attacker, true);
+    }
+
+    private Player playerDamager(Entity damager) {
+        if (damager instanceof Player player) return player;
+        if (damager instanceof Projectile projectile && projectile.getShooter() instanceof Player player) return player;
+        return null;
+    }
+
+    private void tagCombat(Player player) {
+        combatUntil.put(player.getUniqueId(), System.currentTimeMillis() + COMBAT_MILLIS);
+        player.sendActionBar(Component.text("⚔  COMBAT TAGGED  •  20s", NamedTextColor.RED));
+        player.getWorld().spawnParticle(Particle.CRIT, player.getLocation().clone().add(0, 1, 0), 14, 0.35, 0.45, 0.35, 0.12);
+        play(player, Sound.ENTITY_PLAYER_HURT, 0.55f, 0.85f);
+        play(player, Sound.BLOCK_NOTE_BLOCK_BASS, 0.45f, 0.65f);
+    }
+
+    private long combatRemaining(UUID uuid) {
+        Long until = combatUntil.get(uuid);
+        if (until == null) return 0;
+        long remaining = until - System.currentTimeMillis();
+        if (remaining <= 0) { combatUntil.remove(uuid); return 0; }
+        return (remaining + 999) / 1000;
+    }
+
+    private void sendCombatDenied(Player player) {
+        long remaining = combatRemaining(player.getUniqueId());
+        player.sendMessage(Component.text("You are combat tagged. Teleporting is blocked for " + remaining + "s. Say 'mb all' to clear your tag.", NamedTextColor.RED));
+        play(player, Sound.BLOCK_NOTE_BLOCK_BASS, 0.7f, 0.6f);
+    }
+
+    @EventHandler
+    public void onInventoryClick(InventoryClickEvent event) {
+        InventoryHolder holder = event.getView().getTopInventory().getHolder();
+        if (!(holder instanceof CorenHolder)) return;
+        event.setCancelled(true);
+        if (!(event.getWhoClicked() instanceof Player player) || event.getClickedInventory() != event.getView().getTopInventory()) return;
+        if (holder instanceof HomesHolder homesHolder) {
+            if (!homesHolder.owner.equals(player.getUniqueId())) return;
+            String homeName = homesHolder.slotHomes.get(event.getRawSlot());
+            if (homeName != null) openHomeDetails(player, homeName);
+            else if (List.of(HOME_SLOTS[0], HOME_SLOTS[1], HOME_SLOTS[2], HOME_SLOTS[3], HOME_SLOTS[4]).contains(event.getRawSlot())) {
+                player.closeInventory();
+                player.sendMessage(Component.text("Set this home slot with /sethome <name>.", NamedTextColor.GRAY));
+            }
+            return;
+        }
+        if (holder instanceof HomeHolder homeHolder) {
+            if (!homeHolder.owner.equals(player.getUniqueId())) return;
+            if (event.getRawSlot() == 11) {
+                Home home = getHome(player.getUniqueId(), homeHolder.name);
+                if (home != null) beginWarmup(player, home.location, "home '" + home.name + "'");
+                player.closeInventory();
+            } else if (event.getRawSlot() == 13) requestHomeRename(player, homeHolder.name);
+            else if (event.getRawSlot() == 15) openDeleteConfirm(player, homeHolder.name);
+            else if (event.getRawSlot() == 22) openHomes(player);
+            return;
+        }
+        if (holder instanceof ConfirmHolder confirmHolder) {
+            if (!confirmHolder.owner.equals(player.getUniqueId())) return;
+            if (event.getRawSlot() == 11) {
+                deleteHome(player, new String[]{confirmHolder.name});
+                openHomes(player);
+            } else if (event.getRawSlot() == 15) openHomeDetails(player, confirmHolder.name);
+            return;
+        }
+        if (holder instanceof RequestHolder requestHolder) {
+            if (!requestHolder.owner.equals(player.getUniqueId())) return;
+            if (event.getRawSlot() == 11) acceptRequest(player, requestHolder.request);
+            else if (event.getRawSlot() == 15) denyRequest(player, requestHolder.request);
+        }
+    }
+
+    @EventHandler
+    public void onInventoryDrag(InventoryDragEvent event) {
+        if (event.getView().getTopInventory().getHolder() instanceof CorenHolder) event.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent event) {
+        Player player = event.getPlayer();
+        cancelWarmup(player, false);
+        renamePrompts.remove(player.getUniqueId());
+        Request request = incoming.remove(player.getUniqueId());
+        if (request != null) {
+            Player requester = Bukkit.getPlayer(request.requester);
+            if (requester != null) requester.sendMessage(Component.text("Your teleport request was cancelled because the player left.", NamedTextColor.RED));
+        }
+        incoming.entrySet().removeIf(entry -> entry.getValue().requester.equals(player.getUniqueId()));
+    }
+
+    private void frame(Inventory inventory, Material pane) {
+        ItemStack filler = item(pane, " ", NamedTextColor.DARK_GRAY);
+        for (int slot = 0; slot < inventory.getSize(); slot++) inventory.setItem(slot, filler.clone());
+    }
+
+    private ItemStack item(Material material, String name, NamedTextColor color, String... loreLines) {
+        ItemStack stack = new ItemStack(material);
+        ItemMeta meta = stack.getItemMeta();
+        meta.displayName(Component.text(name, color));
+        if (loreLines.length > 0) {
+            List<Component> lore = new ArrayList<>();
+            for (String line : loreLines) lore.add(Component.text(line, NamedTextColor.GRAY));
+            meta.lore(lore);
+        }
+        stack.setItemMeta(meta);
+        return stack;
+    }
+
+    private String locationLabel(Location location) {
+        return dimensionName(location.getWorld()) + " • " + location.getBlockX() + ", " + location.getBlockY() + ", " + location.getBlockZ();
+    }
+
+    private String dimensionName(World world) {
+        return switch (world.getEnvironment()) {
+            case NORMAL -> "Overworld";
+            case NETHER -> "Nether";
+            case THE_END -> "The End";
+            default -> world.getName();
+        };
+    }
+
+    private void play(Player player, Sound sound, float volume, float pitch) {
+        player.playSound(player.getLocation(), sound, volume, pitch);
+    }
+
+    @Override
+    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        String name = command.getName().toLowerCase(Locale.ROOT);
+        List<String> choices = new ArrayList<>();
+        if (sender instanceof Player player) {
+            if ((name.equals("home") || name.equals("delhome")) && args.length == 1) {
+                Map<String, Home> playerHomes = homes.get(player.getUniqueId());
+                if (playerHomes != null) choices.addAll(playerHomes.values().stream().map(home -> home.name).toList());
+            } else if ((name.equals("tpa") || name.equals("tpahere")) && args.length == 1) {
+                choices.addAll(Bukkit.getOnlinePlayers().stream().filter(other -> !other.equals(player)).map(Player::getName).toList());
+            } else if ((name.equals("tpaccept") || name.equals("tpdeny")) && args.length == 1) {
+                Request request = incoming.get(player.getUniqueId());
+                Player requester = request == null ? null : Bukkit.getPlayer(request.requester);
+                if (requester != null) choices.add(requester.getName());
+            }
+        }
+        if (name.equals("coren") && args.length == 1 && sender.hasPermission("coren.admin")) choices.add("reload");
+        String prefix = args.length == 0 ? "" : args[args.length - 1].toLowerCase(Locale.ROOT);
+        return choices.stream().filter(choice -> choice.toLowerCase(Locale.ROOT).startsWith(prefix)).sorted(Comparator.naturalOrder()).toList();
+    }
+
+    private interface CorenHolder extends InventoryHolder { }
+
+    private static final class HomesHolder implements CorenHolder {
+        private final UUID owner;
+        private final Map<Integer, String> slotHomes = new HashMap<>();
+        private HomesHolder(UUID owner) { this.owner = owner; }
+        @Override public Inventory getInventory() { return null; }
+    }
+
+    private static final class HomeHolder implements CorenHolder {
+        private final UUID owner; private final String name;
+        private HomeHolder(UUID owner, String name) { this.owner = owner; this.name = name; }
+        @Override public Inventory getInventory() { return null; }
+    }
+
+    private static final class ConfirmHolder implements CorenHolder {
+        private final UUID owner; private final String name;
+        private ConfirmHolder(UUID owner, String name) { this.owner = owner; this.name = name; }
+        @Override public Inventory getInventory() { return null; }
+    }
+
+    private static final class RequestHolder implements CorenHolder {
+        private final UUID owner; private final Request request;
+        private RequestHolder(UUID owner, Request request) { this.owner = owner; this.request = request; }
+        @Override public Inventory getInventory() { return null; }
+    }
+
+    private record Home(String name, Location location) { }
+    private record Request(UUID requester, UUID target, boolean here, long expiresAt) { }
+}

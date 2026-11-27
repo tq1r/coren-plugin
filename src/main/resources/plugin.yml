@@ -1,0 +1,40 @@
+name: Coren
+version: 1.0.0
+main: com.coren.CorenPlugin
+api-version: '26.3'
+author: Coren
+website: https://github.com/tq1r/coren-plugin
+description: DonutSMP-inspired homes, teleport requests, and combat tags.
+commands:
+  home:
+    description: Open your homes menu or teleport to a named home.
+    usage: /home [name]
+    aliases: [homes]
+  sethome:
+    description: Save a home at your current location.
+    usage: /sethome <name>
+  delhome:
+    description: Delete a saved home.
+    usage: /delhome <name>
+  tpa:
+    description: Request to teleport to a player.
+    usage: /tpa <player>
+  tpahere:
+    description: Ask a player to teleport to you.
+    usage: /tpahere <player>
+  tpaccept:
+    description: Open and accept a teleport request.
+    usage: /tpaccept [player]
+  tpdeny:
+    description: Deny an incoming teleport request.
+    usage: /tpdeny [player]
+  coren:
+    description: Coren plugin information and combat status.
+    usage: /coren [reload]
+permissions:
+  coren.admin:
+    description: Allows Coren administration and bypasses combat teleport restrictions.
+    default: op
+  coren.homes.unlimited:
+    description: Allows more than five homes.
+    default: false
