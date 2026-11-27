@@ -30,7 +30,7 @@ Install the jar in the server's `plugins/` directory and restart. Homes persist 
 | `/nv [on|off]` | Toggle night vision; the setting persists across relogs and server restarts. |
 | `/coren` | Show plugin and combat-tag status. |
 | `/coren reload` | Reload persisted homes (requires `coren.admin`). |
-| `/coren rings [check|repair] [world]` | Check the ring count against a border-scaled target; `repair` adds rings to available chests/barrels in loaded chunks (requires `coren.admin`). |
+| `/coren rings [check|repair] [world]` | Scan generated chunks inside the border against a border-scaled ring target; `repair` adds rings to eligible chests/barrels (requires `coren.admin`). |
 
 ## Rings
 
@@ -62,7 +62,7 @@ The supplied ten ring artworks are bundled in the plugin and copied on first sta
 
 ### Ring distribution administration
 
-`/coren rings check [world]` compares rings in loaded chest, trapped-chest, and barrel inventories against a target of 12–48 rings, scaled by world-border diameter. `/coren rings repair [world]` fills available empty slots until the target is met or the loaded containers run out. To avoid forcing large worlds to load every chunk (which can stall a server), it scans only chunks that are currently loaded and inside the border. Load/explore additional parts of the border and rerun the command to extend the check/repair.
+`/coren rings check [world]` scans saved/generated Anvil region chunks intersecting the entire world border, including unloaded chunks, and counts ring items in their serialized inventories. Disk scanning runs asynchronously and reconciles currently loaded chunks against their live inventories without loading the rest of the world. The target is 12–48 rings, scaled by border diameter. `/coren rings repair [world]` adds rings to eligible empty chest/barrel slots found across those generated chunks; it loads only the selected repair chunks, in small batches. Ungenerated terrain has no existing loot containers to scan.
 
 
 ## Geyser compatibility

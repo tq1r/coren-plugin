@@ -98,6 +98,8 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     private YamlConfiguration homesYaml;
     private BukkitTask combatDisplayTask;
     private BukkitTask nightVisionRefreshTask;
+    private BukkitTask ringRepairTask;
+    private boolean ringScanInProgress;
     private NamespacedKey ringTypeKey;
     private NamespacedKey wayfinderOwnerKey;
     private NamespacedKey wayfinderNameKey;
@@ -146,6 +148,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         warmups.clear();
         if (combatDisplayTask != null) combatDisplayTask.cancel();
         if (nightVisionRefreshTask != null) nightVisionRefreshTask.cancel();
+        if (ringRepairTask != null) ringRepairTask.cancel();
         saveHomes();
     }
 
@@ -695,47 +698,144 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     }
 
     private void checkRingDistribution(CommandSender sender, World world, boolean repair) {
+        if (ringScanInProgress) {
+            sender.sendMessage(Component.text("A ring distribution scan or repair is already running.", NamedTextColor.YELLOW));
+            return;
+        }
+        ringScanInProgress = true;
         double diameter = world.getWorldBorder().getSize();
+        double centerX = world.getWorldBorder().getCenter().getX();
+        double centerZ = world.getWorldBorder().getCenter().getZ();
         int target = Math.max(12, Math.min(48, (int) Math.ceil(diameter / 500_000.0)));
-        List<org.bukkit.block.Container> containers = new ArrayList<>();
-        Set<Inventory> seenInventories = Collections.newSetFromMap(new IdentityHashMap<>());
-        int count = 0;
-        Location center = world.getWorldBorder().getCenter();
-        double radius = diameter / 2.0;
+        java.nio.file.Path regionDirectory = world.getWorldFolder().toPath().resolve("region");
+        sender.sendMessage(Component.text("Scanning saved/generated chunks inside " + world.getName()
+                + "'s world border. This runs off-thread and does not force-load chunks.", NamedTextColor.AQUA));
+        Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+            RegionRingScanner.Result scan;
+            try {
+                scan = RegionRingScanner.scan(regionDirectory, centerX, centerZ, diameter);
+            } catch (Exception exception) {
+                getLogger().warning("Ring border scan failed for " + world.getName() + ": " + exception.getMessage());
+                Bukkit.getScheduler().runTask(this, () -> {
+                    ringScanInProgress = false;
+                    sender.sendMessage(Component.text("Ring scan failed while reading region files: " + exception.getMessage(), NamedTextColor.RED));
+                });
+                return;
+            }
+            Bukkit.getScheduler().runTask(this, () -> finishRingScan(sender, world, repair, target, diameter,
+                    centerX, centerZ, scan));
+        });
+    }
+
+    private void finishRingScan(CommandSender sender, World world, boolean repair, int target, double diameter,
+                                double centerX, double centerZ, RegionRingScanner.Result scan) {
+        int count = scan.rings();
+        List<RegionRingScanner.ContainerLocation> candidates = new ArrayList<>(scan.containers());
         for (org.bukkit.Chunk chunk : world.getLoadedChunks()) {
-            int minX = chunk.getX() << 4, minZ = chunk.getZ() << 4;
-            if (Math.abs(minX + 8 - center.getX()) > radius + 8 || Math.abs(minZ + 8 - center.getZ()) > radius + 8) continue;
+            double chunkX = chunk.getX() * 16.0 + 8;
+            double chunkZ = chunk.getZ() * 16.0 + 8;
+            if (Math.abs(chunkX - centerX) > diameter / 2.0 + 8 || Math.abs(chunkZ - centerZ) > diameter / 2.0 + 8) continue;
+            long key = RegionRingScanner.chunkKey(chunk.getX(), chunk.getZ());
+            count -= scan.ringCountByChunk().getOrDefault(key, 0);
+            count += countRingsInChunk(chunk);
             for (BlockState state : chunk.getTileEntities()) {
-                if (!(state instanceof org.bukkit.block.Container container)) continue;
-                Material type = state.getType();
-                if (type != Material.CHEST && type != Material.TRAPPED_CHEST && type != Material.BARREL) continue;
-                Inventory inventory = container.getInventory();
-                if (!seenInventories.add(inventory)) continue;
-                containers.add(container);
-                for (ItemStack stack : inventory.getContents()) {
-                    if (stack != null && stack.hasItemMeta()
-                            && stack.getItemMeta().getPersistentDataContainer().has(ringTypeKey, PersistentDataType.STRING)) count += stack.getAmount();
-                }
+                if (!(state instanceof org.bukkit.block.Container container) || !isRingContainer(state.getType())) continue;
+                if (container instanceof org.bukkit.loot.Lootable lootable && lootable.getLootTable() != null) continue;
+                candidates.add(new RegionRingScanner.ContainerLocation(state.getX(), state.getY(), state.getZ()));
             }
         }
-        int added = 0;
-        if (repair && count < target) {
-            List<RingType> types = List.of(RingType.values());
-            for (org.bukkit.block.Container container : containers) {
-                if (count + added >= target) break;
-                int empty = container.getInventory().firstEmpty();
-                if (empty < 0) continue;
-                container.getInventory().setItem(empty, createRing(types.get((count + added) % types.size())));
-                container.update(true, false);
-                added++;
-            }
-            count += added;
-        }
+        if (count < 0) count = 0;
         String status = count >= target ? "meets target" : "below target";
         sender.sendMessage(Component.text("Ring distribution in " + world.getName() + ": " + count + "/" + target
-                + " rings across " + containers.size() + " loaded chests/barrels (" + status + ").", count >= target ? NamedTextColor.GREEN : NamedTextColor.YELLOW));
-        if (repair) sender.sendMessage(Component.text("Repair placed " + added + " ring(s). Load more chunks inside the border and run repair again if needed.", NamedTextColor.GRAY));
-        sender.sendMessage(Component.text("Target scales with border diameter (12–48 rings). Only currently loaded chunks are scanned to avoid loading the entire world.", NamedTextColor.DARK_GRAY));
+                + " rings across " + scan.chunksScanned() + " saved chunks intersecting the border (" + status + ").",
+                count >= target ? NamedTextColor.GREEN : NamedTextColor.YELLOW));
+        if (!repair) {
+            ringScanInProgress = false;
+            sender.sendMessage(Component.text("Border diameter target scales from 12 to 48 rings. Loaded chunks are reconciled against live inventories.", NamedTextColor.GRAY));
+            return;
+        }
+        if (count >= target) {
+            ringScanInProgress = false;
+            sender.sendMessage(Component.text("No repair needed.", NamedTextColor.GREEN));
+            return;
+        }
+        startRingRepair(sender, world, candidates, count, target);
+    }
+
+    private int countRingsInChunk(org.bukkit.Chunk chunk) {
+        int count = 0;
+        Set<Inventory> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (BlockState state : chunk.getTileEntities()) {
+            if (!(state instanceof org.bukkit.block.Container container)) continue;
+            if (container instanceof org.bukkit.loot.Lootable lootable && lootable.getLootTable() != null) continue;
+            Inventory inventory = container.getInventory();
+            if (!seen.add(inventory)) continue;
+            for (ItemStack stack : inventory.getContents()) count += ringStackCount(stack);
+        }
+        for (Entity entity : chunk.getEntities()) {
+            if (entity instanceof org.bukkit.entity.Item dropped) count += ringStackCount(dropped.getItemStack());
+        }
+        return count;
+    }
+
+    private int ringStackCount(ItemStack stack) {
+        if (stack == null || stack.getType().isAir() || !stack.hasItemMeta()) return 0;
+        String id = stack.getItemMeta().getPersistentDataContainer().get(ringTypeKey, PersistentDataType.STRING);
+        if (id == null) return 0;
+        for (RingType type : RingType.values()) if (type.id.equals(id)) return stack.getAmount();
+        return 0;
+    }
+
+    private boolean isRingContainer(Material material) {
+        return material == Material.CHEST || material == Material.TRAPPED_CHEST || material == Material.BARREL;
+    }
+
+    private void startRingRepair(CommandSender sender, World world, List<RegionRingScanner.ContainerLocation> candidates,
+                                 int count, int target) {
+        java.util.Collections.shuffle(candidates);
+        int deficit = target - count;
+        int[] index = {0};
+        int[] added = {0};
+        Set<RegionRingScanner.ContainerLocation> attemptedBlocks = new HashSet<>();
+        Set<Inventory> modifiedInventories = Collections.newSetFromMap(new IdentityHashMap<>());
+        BukkitTask[] task = new BukkitTask[1];
+        task[0] = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            int attemptsThisTick = 0;
+            while (index[0] < candidates.size() && added[0] < deficit && attemptsThisTick++ < 8) {
+                RegionRingScanner.ContainerLocation candidate = candidates.get(index[0]++);
+                if (!attemptedBlocks.add(candidate)) continue;
+                int chunkX = candidate.x() >> 4, chunkZ = candidate.z() >> 4;
+                boolean wasLoaded = world.isChunkLoaded(chunkX, chunkZ);
+                if (!wasLoaded && !world.loadChunk(chunkX, chunkZ, false)) continue;
+                Block block = world.getBlockAt(candidate.x(), candidate.y(), candidate.z());
+                BlockState state = block.getState();
+                if (!(state instanceof org.bukkit.block.Container container) || !isRingContainer(state.getType())
+                        || (container instanceof org.bukkit.loot.Lootable lootable && lootable.getLootTable() != null)) {
+                    if (!wasLoaded) world.unloadChunkRequest(chunkX, chunkZ);
+                    continue;
+                }
+                Inventory inventory = container.getInventory();
+                if (modifiedInventories.add(inventory)) {
+                    int empty = inventory.firstEmpty();
+                    if (empty >= 0) {
+                        inventory.setItem(empty, createRing(RingType.values()[(count + added[0]) % RingType.values().length]));
+                        container.update(true, false);
+                        added[0]++;
+                    }
+                }
+                if (!wasLoaded) world.unloadChunkRequest(chunkX, chunkZ);
+            }
+            if (index[0] >= candidates.size() || added[0] >= deficit) {
+                task[0].cancel();
+                ringRepairTask = null;
+                ringScanInProgress = false;
+                int finalCount = count + added[0];
+                sender.sendMessage(Component.text("Ring repair added " + added[0] + " rings; distribution is now "
+                        + finalCount + "/" + target + (finalCount < target ? " (more eligible chests are needed)." : "."),
+                        finalCount >= target ? NamedTextColor.GREEN : NamedTextColor.YELLOW));
+            }
+        }, 1L, 1L);
+        ringRepairTask = task[0];
     }
 
     private void setHome(Player player, String[] args) {
