@@ -4,7 +4,8 @@ Coren is a Paper plugin with a DonutSMP-inspired home selector, teleport request
 
 ## Build
 
-- Target: Paper **26.3**
+- Runtime target: Paper **26.3** (`plugin.yml` declares API 26.3)
+- Compile API: Paper **26.2** (26.3 API snapshot is not yet published in the configured repository)
 - Java: **25**
 - Build: `mvn clean package`
 - Output: `target/Coren.jar`
