@@ -28,6 +28,14 @@ commands:
   tpdeny:
     description: Deny an incoming teleport request.
     usage: /tpdeny [player]
+  veinminer:
+    description: Toggle vein mining for connected ores.
+    usage: /veinminer [on|off]
+    aliases: [vm]
+  treechopper:
+    description: Toggle chopping connected logs.
+    usage: /treechopper [on|off]
+    aliases: [treechop, chop]
   coren:
     description: Coren plugin information and combat status.
     usage: /coren [reload]

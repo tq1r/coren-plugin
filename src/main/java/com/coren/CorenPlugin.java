@@ -6,6 +6,8 @@ import net.kyori.adventure.title.Title;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.Tag;
+import org.bukkit.block.Block;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.World;
@@ -16,11 +18,15 @@ import org.bukkit.command.TabCompleter;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.EntityType;
+import org.bukkit.entity.ExperienceOrb;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.AsyncPlayerChatEvent;
@@ -36,7 +42,10 @@ import org.bukkit.scheduler.BukkitTask;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -51,7 +60,8 @@ import java.time.Duration;
 public final class CorenPlugin extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
     private static final int HOME_LIMIT = 5;
     private static final long COMBAT_MILLIS = TimeUnit.SECONDS.toMillis(20);
-    private static final long REQUEST_TICKS = 60L * 20L;
+    private static final long REQUEST_TICKS = 30L * 20L;
+    private static final int MAX_CHAIN_BLOCKS = 64;
     private static final int[] HOME_SLOTS = {10, 11, 12, 13, 14};
 
     private final Map<UUID, LinkedHashMap<String, Home>> homes = new HashMap<>();
@@ -59,6 +69,9 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     private final Map<UUID, BukkitTask> warmups = new HashMap<>();
     private final Map<UUID, Request> incoming = new HashMap<>();
     private final Map<UUID, String> renamePrompts = new ConcurrentHashMap<>();
+    private final Set<UUID> veinminerEnabled = new HashSet<>();
+    private final Set<UUID> treechopperEnabled = new HashSet<>();
+    private final Set<UUID> processingChainBreak = new HashSet<>();
     private File homesFile;
     private YamlConfiguration homesYaml;
     private BukkitTask combatDisplayTask;
@@ -67,7 +80,8 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     public void onEnable() {
         homesFile = new File(getDataFolder(), "homes.yml");
         loadHomes();
-        for (String name : List.of("home", "sethome", "delhome", "tpa", "tpahere", "tpaccept", "tpdeny", "coren")) {
+        loadFeaturePreferences();
+        for (String name : List.of("home", "sethome", "delhome", "tpa", "tpahere", "tpaccept", "tpdeny", "veinminer", "treechopper", "coren")) {
             if (getCommand(name) != null) {
                 getCommand(name).setExecutor(this);
                 getCommand(name).setTabCompleter(this);
@@ -78,11 +92,11 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             for (Player player : Bukkit.getOnlinePlayers()) {
                 long remaining = combatRemaining(player.getUniqueId());
                 if (remaining > 0 && !warmups.containsKey(player.getUniqueId())) {
-                    player.sendActionBar(Component.text("⚔ Combat tagged • " + remaining + "s", NamedTextColor.RED));
+                    player.sendActionBar(Component.text("Combat tagged: " + remaining + "s", NamedTextColor.RED));
                 }
             }
         }, 20L, 20L);
-        getLogger().info("Coren enabled — homes, TPA, and combat tags are ready.");
+        getLogger().info("Coren enabled: homes, teleport requests, combat tags, veinminer, and tree chopper.");
     }
 
     @Override
@@ -143,6 +157,42 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         }
     }
 
+    private void loadFeaturePreferences() {
+        loadUuidSet(getConfig().getStringList("veinminer.enabled-players"), veinminerEnabled);
+        loadUuidSet(getConfig().getStringList("treechopper.enabled-players"), treechopperEnabled);
+    }
+
+    private void loadUuidSet(List<String> values, Set<UUID> destination) {
+        for (String value : values) {
+            try {
+                destination.add(UUID.fromString(value));
+            } catch (IllegalArgumentException ignored) {
+                getLogger().warning("Ignoring invalid feature preference UUID: " + value);
+            }
+        }
+    }
+
+    private void saveFeaturePreferences() {
+        getConfig().set("veinminer.enabled-players", veinminerEnabled.stream().map(UUID::toString).sorted().toList());
+        getConfig().set("treechopper.enabled-players", treechopperEnabled.stream().map(UUID::toString).sorted().toList());
+        saveConfig();
+    }
+
+    private void toggleFeature(Player player, String[] args, boolean veinminer) {
+        if (args.length > 1 || (args.length == 1 && !args[0].equalsIgnoreCase("on") && !args[0].equalsIgnoreCase("off"))) {
+            player.sendMessage(Component.text("Usage: /" + (veinminer ? "veinminer" : "treechopper") + " [on|off]", NamedTextColor.RED));
+            return;
+        }
+        Set<UUID> enabled = veinminer ? veinminerEnabled : treechopperEnabled;
+        UUID uuid = player.getUniqueId();
+        boolean turnOn = args.length == 0 ? !enabled.contains(uuid) : args[0].equalsIgnoreCase("on");
+        if (turnOn) enabled.add(uuid); else enabled.remove(uuid);
+        saveFeaturePreferences();
+        String feature = veinminer ? "Veinminer" : "Tree chopper";
+        player.sendMessage(Component.text(feature + (turnOn ? " enabled." : " disabled."), turnOn ? NamedTextColor.GREEN : NamedTextColor.YELLOW));
+        play(player, turnOn ? Sound.BLOCK_NOTE_BLOCK_CHIME : Sound.BLOCK_NOTE_BLOCK_BASS, 0.55f, turnOn ? 1.2f : 0.8f);
+    }
+
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         String cmd = command.getName().toLowerCase(Locale.ROOT);
@@ -162,6 +212,8 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             case "tpahere" -> createRequest(player, args, true);
             case "tpaccept" -> acceptCommand(player, args);
             case "tpdeny" -> denyCommand(player, args);
+            case "veinminer" -> toggleFeature(player, args, true);
+            case "treechopper" -> toggleFeature(player, args, false);
             default -> player.sendMessage(Component.text("Unknown Coren command.", NamedTextColor.RED));
         }
         return true;
@@ -178,7 +230,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             sender.sendMessage(Component.text("Coren homes reloaded.", NamedTextColor.GREEN));
             return true;
         }
-        sender.sendMessage(Component.text("Coren • Homes, teleport requests, and combat protection", NamedTextColor.AQUA));
+        sender.sendMessage(Component.text("Coren: homes, teleport requests, combat protection, veinminer, and tree chopper.", NamedTextColor.AQUA));
         if (sender instanceof Player player) {
             long left = combatRemaining(player.getUniqueId());
             player.sendMessage(left > 0
@@ -190,7 +242,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
 
     private void setHome(Player player, String[] args) {
         if (args.length != 1 || !validHomeName(args[0])) {
-            player.sendMessage(Component.text("Usage: /sethome <name> (1–16 letters, numbers, _ or -)", NamedTextColor.RED));
+            player.sendMessage(Component.text("Usage: /sethome <name> (1-16 letters, numbers, _ or -)", NamedTextColor.RED));
             return;
         }
         String key = args[0].toLowerCase(Locale.ROOT);
@@ -242,10 +294,8 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
 
     private void openHomes(Player player) {
         HomesHolder holder = new HomesHolder(player.getUniqueId());
-        Inventory inventory = Bukkit.createInventory(holder, 27, Component.text("✦  YOUR HOMES  ✦", NamedTextColor.AQUA));
+        Inventory inventory = Bukkit.createInventory(holder, 27, Component.text("Your Homes", NamedTextColor.AQUA));
         frame(inventory, Material.BLACK_STAINED_GLASS_PANE);
-        inventory.setItem(4, item(Material.RECOVERY_COMPASS, "Your home base", NamedTextColor.AQUA,
-                "Five personal destinations", "Blue beds are saved homes", "Gray beds are open slots"));
         LinkedHashMap<String, Home> playerHomes = homes.get(player.getUniqueId());
         List<Home> saved = playerHomes == null ? List.of() : new ArrayList<>(playerHomes.values());
         for (int i = 0; i < HOME_SLOTS.length; i++) {
@@ -259,8 +309,6 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
                         "Saved destination", locationLabel(home.location), "Click to manage this home"));
             }
         }
-        inventory.setItem(22, item(Material.WRITABLE_BOOK, "Home guide", NamedTextColor.YELLOW,
-                "Create: /sethome <name>", "Quick travel: /home <name>", "Five-second warmup cancels if you move"));
         player.openInventory(inventory);
         play(player, Sound.BLOCK_CHEST_OPEN, 0.65f, 1.15f);
     }
@@ -269,7 +317,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         Home home = getHome(player.getUniqueId(), name);
         if (home == null) { openHomes(player); return; }
         Inventory inventory = Bukkit.createInventory(new HomeHolder(player.getUniqueId(), name), 27,
-                Component.text("✦  " + home.name.toUpperCase(Locale.ROOT) + "  ✦", NamedTextColor.AQUA));
+                Component.text(home.name, NamedTextColor.AQUA));
         frame(inventory, Material.BLACK_STAINED_GLASS_PANE);
         inventory.setItem(4, item(Material.BLUE_BED, home.name, NamedTextColor.AQUA,
                 locationLabel(home.location), "Choose an action below"));
@@ -317,7 +365,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
                     return;
                 }
                 if (!validHomeName(message)) {
-                    player.sendMessage(Component.text("Invalid name. Use 1–16 letters, numbers, _ or -. Open the home menu and try again.", NamedTextColor.RED));
+                    player.sendMessage(Component.text("Invalid name. Use 1-16 letters, numbers, _ or -. Open the home menu and try again.", NamedTextColor.RED));
                     return;
                 }
                 LinkedHashMap<String, Home> playerHomes = homes.get(player.getUniqueId());
@@ -343,7 +391,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             Bukkit.getScheduler().runTask(this, () -> {
                 if (combatUntil.remove(player.getUniqueId()) != null) {
                     player.sendMessage(Component.text("Your combat tag has been cleared.", NamedTextColor.GREEN));
-                    player.sendActionBar(Component.text("✦  COMBAT TAG CLEARED  ✦", NamedTextColor.GREEN));
+                    player.sendActionBar(Component.text("Combat tag cleared", NamedTextColor.GREEN));
                     player.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, player.getLocation().clone().add(0, 1, 0), 12, 0.4, 0.55, 0.4, 0.02);
                     play(player, Sound.BLOCK_NOTE_BLOCK_CHIME, 0.7f, 1.35f);
                 }
@@ -382,8 +430,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         incoming.put(target.getUniqueId(), request);
         requester.sendMessage(Component.text((here ? "Teleport-here request sent to " : "Teleport request sent to ") + target.getName() + ".", NamedTextColor.GREEN));
         target.sendMessage(Component.text(requester.getName() + (here ? " wants you to teleport to them." : " wants to teleport to you."), NamedTextColor.AQUA));
-        target.sendMessage(Component.text("Use /tpaccept or /tpdeny, or click a button below. Expires in 60 seconds.", NamedTextColor.GRAY));
-        openRequest(target, request);
+        target.sendMessage(Component.text("Use /tpaccept to open the request menu, or /tpdeny to decline. Expires in 30 seconds.", NamedTextColor.GRAY));
         Bukkit.getScheduler().runTaskLater(this, () -> {
             if (incoming.get(target.getUniqueId()) == request) {
                 incoming.remove(target.getUniqueId());
@@ -440,7 +487,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             return;
         }
         Inventory inventory = Bukkit.createInventory(new RequestHolder(receiver.getUniqueId(), request), 27,
-                Component.text("✦  TELEPORT REQUEST  ✦", NamedTextColor.AQUA));
+                Component.text("Teleport Request", NamedTextColor.AQUA));
         frame(inventory, Material.BLACK_STAINED_GLASS_PANE);
         ItemStack head = new ItemStack(Material.PLAYER_HEAD);
         SkullMeta skull = (SkullMeta) head.getItemMeta();
@@ -448,7 +495,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         skull.displayName(Component.text(requester.getName(), NamedTextColor.GOLD));
         skull.lore(List.of(Component.text(request.here ? "Wants you to teleport to them" : "Wants to teleport to you", NamedTextColor.GRAY),
                 Component.text("Dimension: " + dimensionName(requester.getWorld()), NamedTextColor.DARK_GRAY),
-                Component.text("Click green to accept, red to deny", NamedTextColor.GRAY)));
+                Component.text("Use the buttons to accept or deny", NamedTextColor.GRAY)));
         head.setItemMeta(skull);
         inventory.setItem(13, head);
         inventory.setItem(11, item(Material.LIME_STAINED_GLASS_PANE, "Accept request", NamedTextColor.GREEN,
@@ -526,7 +573,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
                 }));
                 return;
             }
-            player.sendActionBar(Component.text("✦  Teleporting in " + seconds[0] + "s  ✦", NamedTextColor.AQUA));
+            player.sendActionBar(Component.text("Teleporting in " + seconds[0] + "s", NamedTextColor.AQUA));
             player.showTitle(Title.title(Component.text(String.valueOf(seconds[0]), NamedTextColor.AQUA),
                     Component.text("Stay still to teleport", NamedTextColor.GRAY),
                     Title.Times.times(Duration.ZERO, Duration.ofMillis(850), Duration.ofMillis(100))));
@@ -548,7 +595,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         if (task != null) task.cancel();
         warmupStarts.remove(player.getUniqueId());
         if (message && task != null) {
-            player.sendActionBar(Component.text("Teleport cancelled — you moved.", NamedTextColor.RED));
+            player.sendActionBar(Component.text("Teleport cancelled because you moved.", NamedTextColor.RED));
             player.showTitle(Title.title(Component.text("Cancelled", NamedTextColor.RED),
                     Component.text("You moved before the teleport completed", NamedTextColor.GRAY),
                     Title.Times.times(Duration.ZERO, Duration.ofMillis(900), Duration.ofMillis(200))));
@@ -578,6 +625,84 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         cancelWarmup(attacker, true);
     }
 
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onChainBlockBreak(BlockBreakEvent event) {
+        Player player = event.getPlayer();
+        UUID uuid = player.getUniqueId();
+        if (processingChainBreak.contains(uuid)) return;
+        Block origin = event.getBlock();
+        boolean vein = veinminerEnabled.contains(uuid) && isOre(origin.getType());
+        boolean tree = treechopperEnabled.contains(uuid) && Tag.LOGS.isTagged(origin.getType());
+        if (!vein && !tree) return;
+        processingChainBreak.add(uuid);
+        try {
+            breakConnectedBlocks(player, origin, vein);
+        } finally {
+            processingChainBreak.remove(uuid);
+        }
+    }
+
+    private boolean isOre(Material material) {
+        return material.name().endsWith("_ORE") || material == Material.ANCIENT_DEBRIS;
+    }
+
+    private void breakConnectedBlocks(Player player, Block origin, boolean vein) {
+        ArrayDeque<Block> queue = new ArrayDeque<>();
+        Set<BlockKey> visited = new HashSet<>();
+        queue.add(origin);
+        visited.add(BlockKey.of(origin));
+        int extraBlocks = 0;
+        while (!queue.isEmpty() && extraBlocks < MAX_CHAIN_BLOCKS - 1) {
+            Block current = queue.removeFirst();
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        if (dx == 0 && dy == 0 && dz == 0) continue;
+                        Block next = current.getRelative(dx, dy, dz);
+                        BlockKey key = BlockKey.of(next);
+                        if (!visited.add(key)) continue;
+                        boolean connected = vein ? next.getType() == origin.getType() : Tag.LOGS.isTagged(next.getType());
+                        if (!connected) continue;
+                        queue.addLast(next);
+                        if (breakExtraBlock(player, next)) extraBlocks++;
+                        if (extraBlocks >= MAX_CHAIN_BLOCKS - 1) break;
+                    }
+                    if (extraBlocks >= MAX_CHAIN_BLOCKS - 1) break;
+                }
+                if (extraBlocks >= MAX_CHAIN_BLOCKS - 1) break;
+            }
+        }
+    }
+
+    private boolean breakExtraBlock(Player player, Block block) {
+        if (block.getType().isAir()) return false;
+        BlockBreakEvent extraEvent = new BlockBreakEvent(block, player);
+        Bukkit.getPluginManager().callEvent(extraEvent);
+        if (extraEvent.isCancelled() || block.getType().isAir()) return false;
+
+        Material brokenType = block.getType();
+        ItemStack tool = player.getInventory().getItemInMainHand();
+        if (extraEvent.isDropItems() && player.getGameMode() != org.bukkit.GameMode.CREATIVE) {
+            for (ItemStack drop : block.getDrops(tool)) {
+                block.getWorld().dropItemNaturally(block.getLocation(), drop);
+            }
+            int experience = block.getExpToDrop(tool);
+            if (experience > 0) {
+                ExperienceOrb orb = (ExperienceOrb) block.getWorld().spawnEntity(block.getLocation(), EntityType.EXPERIENCE_ORB);
+                orb.setExperience(experience);
+            }
+        }
+        block.setType(Material.AIR);
+        block.getWorld().spawnParticle(Particle.BLOCK, block.getLocation().add(0.5, 0.5, 0.5), 8,
+                0.25, 0.25, 0.25, brokenType.createBlockData());
+        Sound breakSound = Tag.LOGS.isTagged(brokenType) ? Sound.BLOCK_WOOD_BREAK : Sound.BLOCK_STONE_BREAK;
+        block.getWorld().playSound(block.getLocation(), breakSound, 0.35f, 1.1f);
+        if (tool.getType().getMaxDurability() > 0 && player.getInventory().getItemInMainHand().equals(tool)) {
+            tool.damage(1, player);
+        }
+        return true;
+    }
+
     private Player playerDamager(Entity damager) {
         if (damager instanceof Player player) return player;
         if (damager instanceof Projectile projectile && projectile.getShooter() instanceof Player player) return player;
@@ -586,7 +711,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
 
     private void tagCombat(Player player) {
         combatUntil.put(player.getUniqueId(), System.currentTimeMillis() + COMBAT_MILLIS);
-        player.sendActionBar(Component.text("⚔  COMBAT TAGGED  •  20s", NamedTextColor.RED));
+        player.sendActionBar(Component.text("Combat tagged: 20s", NamedTextColor.RED));
         player.getWorld().spawnParticle(Particle.CRIT, player.getLocation().clone().add(0, 1, 0), 14, 0.35, 0.45, 0.35, 0.12);
         play(player, Sound.ENTITY_PLAYER_HURT, 0.55f, 0.85f);
         play(player, Sound.BLOCK_NOTE_BLOCK_BASS, 0.45f, 0.65f);
@@ -685,7 +810,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     }
 
     private String locationLabel(Location location) {
-        return dimensionName(location.getWorld()) + " • " + location.getBlockX() + ", " + location.getBlockY() + ", " + location.getBlockZ();
+        return dimensionName(location.getWorld()) + " - " + location.getBlockX() + ", " + location.getBlockY() + ", " + location.getBlockZ();
     }
 
     private String dimensionName(World world) {
@@ -705,6 +830,9 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         String name = command.getName().toLowerCase(Locale.ROOT);
         List<String> choices = new ArrayList<>();
+        if ((name.equals("veinminer") || name.equals("treechopper")) && args.length == 1) {
+            return List.of("on", "off").stream().filter(option -> option.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
+        }
         if (sender instanceof Player player) {
             if ((name.equals("home") || name.equals("delhome")) && args.length == 1) {
                 Map<String, Home> playerHomes = homes.get(player.getUniqueId());
@@ -751,4 +879,9 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
 
     private record Home(String name, Location location) { }
     private record Request(UUID requester, UUID target, boolean here, long expiresAt) { }
+    private record BlockKey(UUID world, int x, int y, int z) {
+        private static BlockKey of(Block block) {
+            return new BlockKey(block.getWorld().getUID(), block.getX(), block.getY(), block.getZ());
+        }
+    }
 }
