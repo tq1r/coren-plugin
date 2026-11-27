@@ -9,6 +9,9 @@ import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Tag;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.Ageable;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.World;
@@ -27,13 +30,19 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.AsyncPlayerChatEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerDeathEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.event.world.LootGenerateEvent;
+import org.bukkit.enchantments.Enchantment;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
@@ -82,6 +91,12 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     private NamespacedKey ringTypeKey;
     private final Map<UUID, Long> surveyCooldowns = new HashMap<>();
     private final Map<UUID, Long> gravitonCooldowns = new HashMap<>();
+    private final Map<UUID, Long> blastcoreCooldowns = new HashMap<>();
+    private final Map<UUID, Long> launcherCooldowns = new HashMap<>();
+    private final Map<UUID, Long> riftCooldowns = new HashMap<>();
+    private final Map<UUID, Integer> soulCharges = new HashMap<>();
+    private final Map<UUID, Location> deathMarkers = new HashMap<>();
+    private final Map<UUID, Long> deathMarkerExpiry = new HashMap<>();
 
     @Override
     public void onEnable() {
@@ -181,7 +196,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     public void onRingOreBreak(BlockBreakEvent event) {
         Player player = event.getPlayer();
         Material material = event.getBlock().getType();
-        if (player.getGameMode() == org.bukkit.GameMode.CREATIVE || !event.isDropItems()) return;
+        if (player.getGameMode() == org.bukkit.GameMode.CREATIVE) return;
         if (!player.getInventory().getItemInMainHand().getType().name().endsWith("_PICKAXE")) return;
 
         if (hasRing(player, RingType.TREASURE) && isOre(material)
@@ -205,6 +220,98 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
                 });
             }
         }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onCinderforgeBreak(BlockBreakEvent event) {
+        Player player = event.getPlayer();
+        Block block = event.getBlock();
+        if (!hasRing(player, RingType.CINDERFORGE) || !event.isDropItems()
+                || player.getGameMode() == org.bukkit.GameMode.CREATIVE
+                || !player.getInventory().getItemInMainHand().getType().name().endsWith("_PICKAXE")
+                || player.getInventory().getItemInMainHand().containsEnchantment(Enchantment.SILK_TOUCH)) return;
+        if (!isOre(block.getType())) return;
+        List<ItemStack> smelted = new ArrayList<>();
+        for (ItemStack drop : block.getDrops(player.getInventory().getItemInMainHand())) {
+            Material output = switch (drop.getType()) {
+                case RAW_IRON -> Material.IRON_INGOT;
+                case RAW_GOLD -> Material.GOLD_INGOT;
+                case RAW_COPPER -> Material.COPPER_INGOT;
+                default -> null;
+            };
+            if (output != null) smelted.add(new ItemStack(output, drop.getAmount()));
+        }
+        if (smelted.isEmpty()) return;
+        event.setDropItems(false);
+        Location location = block.getLocation().clone();
+        Bukkit.getScheduler().runTask(this, () -> {
+            if (!location.getBlock().getType().isAir()) return;
+            for (ItemStack output : smelted) location.getWorld().dropItemNaturally(location, output);
+            location.getWorld().spawnParticle(Particle.FLAME, location.clone().add(0.5, 0.5, 0.5), 8, 0.2, 0.2, 0.2, 0.01);
+            play(player, Sound.BLOCK_FURNACE_FIRE_CRACKLE, 0.45f, 1.4f);
+        });
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onGreenhandBreak(BlockBreakEvent event) {
+        Player player = event.getPlayer();
+        if (!hasRing(player, RingType.GREENHAND)) return;
+        Block block = event.getBlock();
+        BlockData data = block.getBlockData().clone();
+        if (!(data instanceof Ageable crop) || crop.getAge() < crop.getMaximumAge()) return;
+        Material seed = switch (block.getType()) {
+            case WHEAT -> Material.WHEAT_SEEDS;
+            case CARROTS -> Material.CARROT;
+            case POTATOES -> Material.POTATO;
+            case BEETROOTS -> Material.BEETROOT_SEEDS;
+            case NETHER_WART -> Material.NETHER_WART;
+            case COCOA -> Material.COCOA_BEANS;
+            default -> null;
+        };
+        if (seed == null) return;
+        Bukkit.getScheduler().runTask(this, () -> {
+            if (!player.isOnline() || !block.getType().isAir()
+                    || !player.getInventory().containsAtLeast(new ItemStack(seed), 1)) return;
+            ItemStack seedItem = new ItemStack(seed, 1);
+            BlockPlaceEvent placeEvent = new BlockPlaceEvent(block, block.getState(), block.getRelative(BlockFace.DOWN),
+                    seedItem, player, true, EquipmentSlot.HAND);
+            Bukkit.getPluginManager().callEvent(placeEvent);
+            if (placeEvent.isCancelled()) return;
+            player.getInventory().removeItem(seedItem);
+            crop.setAge(0);
+            block.setBlockData(crop, false);
+            play(player, Sound.ITEM_CROP_PLANT, 0.45f, 1.1f);
+        });
+    }
+
+    @EventHandler
+    public void onWayfinderDeath(PlayerDeathEvent event) {
+        Player player = event.getEntity();
+        if (!hasRing(player, RingType.WAYFINDER)) return;
+        UUID uuid = player.getUniqueId();
+        deathMarkers.put(uuid, player.getLocation().clone());
+        deathMarkerExpiry.put(uuid, System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(10));
+    }
+
+    @EventHandler
+    public void onWayfinderRespawn(PlayerRespawnEvent event) {
+        Player player = event.getPlayer();
+        UUID uuid = player.getUniqueId();
+        Location marker = deathMarkers.get(uuid);
+        if (marker == null || deathMarkerExpiry.getOrDefault(uuid, 0L) < System.currentTimeMillis()) {
+            deathMarkers.remove(uuid);
+            deathMarkerExpiry.remove(uuid);
+            return;
+        }
+        Bukkit.getScheduler().runTask(this, () -> {
+            if (!player.isOnline()) return;
+            ItemStack compass = item(Material.COMPASS, "Wayfinder Compass", NamedTextColor.GREEN,
+                    "Last death: " + marker.getBlockX() + ", " + marker.getBlockY() + ", " + marker.getBlockZ(),
+                    "Expires in 10 minutes");
+            player.getInventory().addItem(compass);
+            if (player.getWorld().equals(marker.getWorld())) player.setCompassTarget(marker);
+            player.sendMessage(Component.text("Your last death location is marked by a Wayfinder Compass.", NamedTextColor.GREEN));
+        });
     }
 
     private ItemStack treasureDrop(Material ore) {
@@ -259,6 +366,114 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         }
         if (found.isEmpty()) player.sendMessage(Component.text("No ores found within 16 blocks.", NamedTextColor.GRAY));
         play(player, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.6f, 1.2f);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onBlastcoreHit(EntityDamageByEntityEvent event) {
+        if (!(event.getEntity() instanceof Player target) || !(event.getDamager() instanceof Player attacker)
+                || !hasRing(attacker, RingType.BLASTCORE)) return;
+        UUID uuid = attacker.getUniqueId();
+        long now = System.currentTimeMillis();
+        if (blastcoreCooldowns.getOrDefault(uuid, 0L) > now || ThreadLocalRandom.current().nextDouble() >= 0.2) return;
+        blastcoreCooldowns.put(uuid, now + TimeUnit.SECONDS.toMillis(14));
+        blastWave(attacker, target);
+    }
+
+    private void blastWave(Player attacker, Player target) {
+        Location center = target.getLocation().clone();
+        World world = target.getWorld();
+        world.spawnParticle(Particle.EXPLOSION, center, 1);
+        world.spawnParticle(Particle.FLAME, center, 28, 1.2, 0.6, 1.2, 0.08);
+        world.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 0.8f, 1.25f);
+        for (Player nearby : world.getPlayers()) {
+            if (nearby.equals(attacker) || nearby.getLocation().distanceSquared(center) > 25) continue;
+            org.bukkit.util.Vector away = nearby.getLocation().toVector().subtract(center.toVector());
+            if (away.lengthSquared() < 0.1) away = attacker.getLocation().getDirection();
+            nearby.setVelocity(away.normalize().multiply(1.15).setY(0.42));
+        }
+        attacker.sendMessage(Component.text("Blastcore Ring detonated.", NamedTextColor.RED));
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onTntLauncherHit(ProjectileHitEvent event) {
+        if (!(event.getEntity() instanceof Projectile projectile)
+                || !(projectile.getShooter() instanceof Player shooter)
+                || !(event.getHitEntity() instanceof Player)) return;
+        if (!hasRing(shooter, RingType.TNT_LAUNCHER)) return;
+        UUID uuid = shooter.getUniqueId();
+        long now = System.currentTimeMillis();
+        if (launcherCooldowns.getOrDefault(uuid, 0L) > now || ThreadLocalRandom.current().nextDouble() >= 0.2) return;
+        launcherCooldowns.put(uuid, now + TimeUnit.SECONDS.toMillis(16));
+        Location center = projectile.getLocation().clone();
+        World world = projectile.getWorld();
+        world.spawnParticle(Particle.EXPLOSION, center, 1);
+        world.spawnParticle(Particle.FLAME, center, 36, 1.3, 0.7, 1.3, 0.1);
+        world.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 0.8f, 0.9f);
+        for (Player nearby : world.getPlayers()) {
+            double distanceSquared = nearby.getLocation().distanceSquared(center);
+            if (nearby.equals(shooter) || distanceSquared > 20.25) continue;
+            if (nearby != event.getHitEntity()) nearby.damage(4.0, projectile);
+            org.bukkit.util.Vector away = nearby.getLocation().toVector().subtract(center.toVector());
+            if (away.lengthSquared() < 0.1) away = shooter.getLocation().getDirection();
+            nearby.setVelocity(away.normalize().multiply(0.9).setY(0.32));
+        }
+        shooter.sendMessage(Component.text("TNT Launcher Ring detonated.", NamedTextColor.RED));
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSoulReaperHit(EntityDamageByEntityEvent event) {
+        if (!(event.getEntity() instanceof Player target) || !(event.getDamager() instanceof Player attacker)
+                || !hasRing(attacker, RingType.SOUL_REAPER)) return;
+        int charges = soulCharges.getOrDefault(attacker.getUniqueId(), 0);
+        if (charges <= 0) return;
+        soulCharges.remove(attacker.getUniqueId());
+        event.setDamage(event.getDamage() + charges * 2.0);
+        target.getWorld().spawnParticle(Particle.SOUL, target.getLocation().clone().add(0, 1, 0), 24, 0.5, 0.7, 0.5, 0.04);
+        target.getWorld().playSound(target.getLocation(), Sound.ENTITY_WITHER_HURT, 0.5f, 1.6f);
+        attacker.sendMessage(Component.text("Soul Reaper consumed " + charges + " soul charge(s).", NamedTextColor.DARK_PURPLE));
+    }
+
+    @EventHandler
+    public void onSoulReaperKill(PlayerDeathEvent event) {
+        Player killer = event.getEntity().getKiller();
+        if (killer == null || !hasRing(killer, RingType.SOUL_REAPER)) return;
+        int charges = Math.min(3, soulCharges.getOrDefault(killer.getUniqueId(), 0) + 1);
+        soulCharges.put(killer.getUniqueId(), charges);
+        killer.sendMessage(Component.text("Soul Reaper gained a charge (" + charges + "/3).", NamedTextColor.DARK_PURPLE));
+        play(killer, Sound.BLOCK_SCULK_SOUL_SAND_BREAK, 0.7f, 1.3f);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onRiftHit(EntityDamageByEntityEvent event) {
+        if (!(event.getEntity() instanceof Player target) || !(event.getDamager() instanceof Player attacker)
+                || !hasRing(attacker, RingType.RIFT)) return;
+        UUID uuid = attacker.getUniqueId();
+        long now = System.currentTimeMillis();
+        if (riftCooldowns.getOrDefault(uuid, 0L) > now || ThreadLocalRandom.current().nextDouble() >= 0.12) return;
+        Location attackerFrom = attacker.getLocation().clone();
+        Location targetFrom = target.getLocation().clone();
+        if (!attackerFrom.getWorld().equals(targetFrom.getWorld()) || !isSafeSwapLocation(attackerFrom) || !isSafeSwapLocation(targetFrom)) return;
+        boolean movedAttacker = attacker.teleport(targetFrom, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
+        if (!movedAttacker) return;
+        boolean movedTarget = target.teleport(attackerFrom, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
+        if (!movedTarget) {
+            attacker.teleport(attackerFrom, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.PLUGIN);
+            return;
+        }
+        riftCooldowns.put(uuid, now + TimeUnit.SECONDS.toMillis(18));
+        attacker.getWorld().spawnParticle(Particle.PORTAL, attacker.getLocation().clone().add(0, 1, 0), 24, 0.45, 0.7, 0.45, 0.12);
+        target.getWorld().spawnParticle(Particle.PORTAL, target.getLocation().clone().add(0, 1, 0), 24, 0.45, 0.7, 0.45, 0.12);
+        play(attacker, Sound.ENTITY_ENDERMAN_TELEPORT, 0.7f, 1.15f);
+        play(target, Sound.ENTITY_ENDERMAN_TELEPORT, 0.7f, 0.85f);
+        attacker.sendMessage(Component.text("Rift Ring swapped your positions.", NamedTextColor.LIGHT_PURPLE));
+    }
+
+    private boolean isSafeSwapLocation(Location location) {
+        Block feet = location.getBlock();
+        Block head = feet.getRelative(BlockFace.UP);
+        Block floor = feet.getRelative(BlockFace.DOWN);
+        return feet.isPassable() && head.isPassable() && !feet.isLiquid() && !head.isLiquid()
+                && floor.getType().isSolid() && !floor.isLiquid();
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -943,6 +1158,11 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         Player player = event.getPlayer();
         cancelWarmup(player, false);
         renamePrompts.remove(player.getUniqueId());
+        blastcoreCooldowns.remove(player.getUniqueId());
+        launcherCooldowns.remove(player.getUniqueId());
+        gravitonCooldowns.remove(player.getUniqueId());
+        riftCooldowns.remove(player.getUniqueId());
+        soulCharges.remove(player.getUniqueId());
         Request request = incoming.remove(player.getUniqueId());
         if (request != null) {
             Player requester = Bukkit.getPlayer(request.requester);
@@ -1043,7 +1263,21 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         TREASURE("treasure", "Treasure Ring", Material.GOLD_NUGGET, NamedTextColor.GOLD,
                 "Ores have a chance to drop rare bonus loot."),
         GRAVITON("graviton", "Graviton Ring", Material.HEART_OF_THE_SEA, NamedTextColor.DARK_PURPLE,
-                "Melee hits can trigger an area gravity well.");
+                "Melee hits can trigger an area gravity well."),
+        WAYFINDER("wayfinder", "Wayfinder Ring", Material.COMPASS, NamedTextColor.GREEN,
+                "Keeps a compass pointed at your last death location."),
+        CINDERFORGE("cinderforge", "Cinderforge Ring", Material.FURNACE, NamedTextColor.GOLD,
+                "Automatically smelts iron, gold, and copper ore drops."),
+        GREENHAND("greenhand", "Greenhand Ring", Material.WHEAT_SEEDS, NamedTextColor.GREEN,
+                "Replants mature crops when you have seeds."),
+        BLASTCORE("blastcore", "Blastcore Ring", Material.FIRE_CHARGE, NamedTextColor.RED,
+                "Melee hits can release a terrain-safe blast wave."),
+        TNT_LAUNCHER("tnt_launcher", "TNT Launcher Ring", Material.TNT, NamedTextColor.DARK_RED,
+                "Arrows can trigger a terrain-safe explosion."),
+        SOUL_REAPER("soul_reaper", "Soul Reaper Ring", Material.SOUL_SAND, NamedTextColor.DARK_PURPLE,
+                "Player kills charge your next melee strike."),
+        RIFT("rift", "Rift Ring", Material.ENDER_PEARL, NamedTextColor.LIGHT_PURPLE,
+                "Melee hits can swap you with your target.");
 
         private final String id;
         private final String displayName;
