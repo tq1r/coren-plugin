@@ -1286,7 +1286,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             if (args.length == 2 && args[0].equalsIgnoreCase("rings")) return List.of("check", "repair").stream().filter(value -> value.startsWith(args[1].toLowerCase(Locale.ROOT))).toList();
             if (args.length == 3 && args[0].equalsIgnoreCase("rings")) return Bukkit.getWorlds().stream().map(World::getName).filter(value -> value.toLowerCase(Locale.ROOT).startsWith(args[2].toLowerCase(Locale.ROOT))).toList();
         }
-        if ((name.equals("veinminer" || name.equals("treechopper")) && args.length == 1) {
+        if ((name.equals("veinminer") || name.equals("treechopper")) && args.length == 1) {
             return List.of("on", "off").stream().filter(option -> option.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
         }
         if (sender instanceof Player player) {
