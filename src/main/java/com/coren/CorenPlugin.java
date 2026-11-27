@@ -780,9 +780,16 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         }
         if (count < 0) count = 0;
         String status = count >= target ? "meets target" : "below target";
+        long chunksPerSide = (long) Math.ceil(diameter / 16.0);
+        long possibleChunkColumns = chunksPerSide * chunksPerSide;
         sender.sendMessage(Component.text("Ring distribution in " + world.getName() + ": " + count + "/" + target
-                + " rings across " + scan.chunksScanned() + " saved chunks intersecting the border (" + status + ").",
-                count >= target ? NamedTextColor.GREEN : NamedTextColor.YELLOW));
+                + " rings (" + status + ").", count >= target ? NamedTextColor.GREEN : NamedTextColor.YELLOW));
+        sender.sendMessage(Component.text("Parsed " + scan.chunksScanned() + " of " + scan.chunksFound()
+                + " saved chunk records in the border; the border covers about "
+                + String.format(Locale.ROOT, "%,d", possibleChunkColumns) + " possible chunk columns.", NamedTextColor.GRAY));
+        if (scan.unreadableChunks() > 0) {
+            sender.sendMessage(Component.text("Could not read " + scan.unreadableChunks() + " saved chunk record(s); check the server log/region files.", NamedTextColor.YELLOW));
+        }
         if (!repair) {
             ringScanInProgress = false;
             sender.sendMessage(Component.text("Border diameter target scales from 12 to 48 rings. Loaded chunks are reconciled against live inventories.", NamedTextColor.GRAY));

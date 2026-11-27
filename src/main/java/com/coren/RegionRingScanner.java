@@ -32,7 +32,7 @@ final class RegionRingScanner {
     private RegionRingScanner() { }
 
     static Result scan(Path regionDirectory, double centerX, double centerZ, double borderSize) throws IOException {
-        if (!Files.isDirectory(regionDirectory)) return new Result(0, 0, 0, Map.of(), List.of());
+        if (!Files.isDirectory(regionDirectory)) return new Result(0, 0, 0, 0, 0, Map.of(), List.of());
         double half = borderSize / 2.0;
         List<Path> regionFiles;
         try (var files = Files.list(regionDirectory)) {
@@ -43,7 +43,9 @@ final class RegionRingScanner {
         List<ContainerLocation> candidates = new ArrayList<>();
         Map<Long, Integer> countsByChunk = new HashMap<>();
         int totalRings = 0;
+        int chunksFound = 0;
         int chunksScanned = 0;
+        int unreadableChunks = 0;
         int candidateCount = 0;
         for (Path regionFile : regionFiles) {
             Matcher matcher = REGION_NAME.matcher(regionFile.getFileName().toString());
@@ -65,31 +67,39 @@ final class RegionRingScanner {
                         int sectorOffset = (location >>> 8) & 0x00ffffff;
                         int sectorCount = location & 0xff;
                         if (sectorOffset == 0 || sectorCount == 0) continue;
-                        long offset = (long) sectorOffset * SECTOR_BYTES;
-                        if (offset + 5 > file.length()) continue;
-                        file.seek(offset);
-                        int length = file.readInt();
-                        if (length < 1 || length > sectorCount * SECTOR_BYTES - 4 || offset + 4L + length > file.length()) continue;
-                        int compression = file.readUnsignedByte();
-                        byte[] compressed = new byte[length - 1];
-                        file.readFully(compressed);
-                        Object root = readChunk(compression, compressed);
-                        if (root == null) continue;
-                        chunksScanned++;
-                        int rings = countRings(root);
-                        if (rings > 0) {
-                            totalRings += rings;
-                            countsByChunk.put(chunkKey(chunkX, chunkZ), rings);
-                        }
-                        List<ContainerLocation> found = new ArrayList<>();
-                        findContainers(root, found);
-                        for (ContainerLocation candidate : found) {
-                            candidateCount++;
-                            if (candidates.size() < MAX_CANDIDATES) candidates.add(candidate);
-                            else {
-                                int replace = random.nextInt(candidateCount);
-                                if (replace < MAX_CANDIDATES) candidates.set(replace, candidate);
+                        chunksFound++;
+                        try {
+                            long offset = (long) sectorOffset * SECTOR_BYTES;
+                            if (offset + 5 > file.length()) { unreadableChunks++; continue; }
+                            file.seek(offset);
+                            int length = file.readInt();
+                            if (length < 1 || length > sectorCount * SECTOR_BYTES - 4 || offset + 4L + length > file.length()) {
+                                unreadableChunks++;
+                                continue;
                             }
+                            int compression = file.readUnsignedByte();
+                            byte[] compressed = new byte[length - 1];
+                            file.readFully(compressed);
+                            Object root = readChunk(compression, compressed);
+                            if (root == null) { unreadableChunks++; continue; }
+                            chunksScanned++;
+                            int rings = countRings(root);
+                            if (rings > 0) {
+                                totalRings += rings;
+                                countsByChunk.put(chunkKey(chunkX, chunkZ), rings);
+                            }
+                            List<ContainerLocation> found = new ArrayList<>();
+                            findContainers(root, found);
+                            for (ContainerLocation candidate : found) {
+                                candidateCount++;
+                                if (candidates.size() < MAX_CANDIDATES) candidates.add(candidate);
+                                else {
+                                    int replace = random.nextInt(candidateCount);
+                                    if (replace < MAX_CANDIDATES) candidates.set(replace, candidate);
+                                }
+                            }
+                        } catch (IOException | RuntimeException malformedChunk) {
+                            unreadableChunks++;
                         }
                     }
                 }
@@ -97,7 +107,7 @@ final class RegionRingScanner {
                 // Skip a damaged or concurrently-written region and continue scanning the rest of the world.
             }
         }
-        return new Result(totalRings, chunksScanned, regionFiles.size(), countsByChunk, candidates);
+        return new Result(totalRings, chunksFound, chunksScanned, unreadableChunks, regionFiles.size(), countsByChunk, candidates);
     }
 
     private static Object readChunk(int compression, byte[] compressed) throws IOException {
@@ -247,6 +257,6 @@ final class RegionRingScanner {
     }
 
     record ContainerLocation(int x, int y, int z) { }
-    record Result(int rings, int chunksScanned, int regionFiles, Map<Long, Integer> ringCountByChunk,
-                  List<ContainerLocation> containers) { }
+    record Result(int rings, int chunksFound, int chunksScanned, int unreadableChunks, int regionFiles,
+                  Map<Long, Integer> ringCountByChunk, List<ContainerLocation> containers) { }
 }
