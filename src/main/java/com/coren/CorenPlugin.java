@@ -1309,6 +1309,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     private boolean breakExtraBlock(Player player, Block block) {
         if (block.getType().isAir()) return false;
         BlockBreakEvent extraEvent = new BlockBreakEvent(block, player);
+        extraEvent.setExpToDrop(oreExperience(block.getType(), player.getInventory().getItemInMainHand()));
         Bukkit.getPluginManager().callEvent(extraEvent);
         if (extraEvent.isCancelled() || block.getType().isAir()) return false;
 
@@ -1333,6 +1334,19 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             tool.damage(1, player);
         }
         return true;
+    }
+
+    private int oreExperience(Material material, ItemStack tool) {
+        if (tool.containsEnchantment(Enchantment.SILK_TOUCH)) return 0;
+        ThreadLocalRandom random = ThreadLocalRandom.current();
+        return switch (material) {
+            case COAL_ORE, DEEPSLATE_COAL_ORE -> random.nextInt(3); // 0–2 XP
+            case DIAMOND_ORE, DEEPSLATE_DIAMOND_ORE, EMERALD_ORE, DEEPSLATE_EMERALD_ORE -> random.nextInt(5) + 3; // 3–7 XP
+            case LAPIS_ORE, DEEPSLATE_LAPIS_ORE, NETHER_QUARTZ_ORE -> random.nextInt(4) + 2; // 2–5 XP
+            case REDSTONE_ORE, DEEPSLATE_REDSTONE_ORE -> random.nextInt(5) + 1; // 1–5 XP
+            case NETHER_GOLD_ORE -> random.nextInt(2); // 0–1 XP
+            default -> 0;
+        };
     }
 
     private Player playerDamager(Entity damager) {

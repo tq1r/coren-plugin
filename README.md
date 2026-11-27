@@ -29,7 +29,7 @@ Coren checks the latest public GitHub release on startup and every 12 hours. Whe
 | `/tpaccept` | Open the incoming request menu. |
 | `/tpaccept <player>` | Accept the matching request directly. |
 | `/tpdeny [player]` | Deny an incoming request. |
-| `/veinminer [on|off]` or `/vm` | Toggle mining connected ore blocks (up to 64 total per break). Off by default. |
+| `/veinminer [on|off]` or `/vm` | Toggle mining connected ore blocks (up to 64 total per break). Experience-yielding ores grant XP for each block; Silk Touch suppresses it. Off by default. |
 | `/treechopper [on|off]` or `/treechop` | Toggle chopping connected logs (up to 64 total per break). Off by default. |
 | `/nv [on|off]` | Toggle night vision; the setting persists across relogs and server restarts. |
 | `/coren` | Show plugin and combat-tag status. |
