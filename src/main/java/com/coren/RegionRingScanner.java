@@ -25,7 +25,7 @@ final class RegionRingScanner {
     private static final int HEADER_BYTES = 8192;
     private static final int MAX_CANDIDATES = 512;
     private static final int MAX_ARRAY_LENGTH = 16_000_000;
-    private static final Pattern REGION_NAME = Pattern.compile("r\.(-?\\d+)\.(-?\\d+)\\.mca");
+    private static final Pattern REGION_NAME = Pattern.compile("r\\.(-?\\d+)\\.(-?\\d+)\\.mca");
     private static final Set<String> RING_IDS = Set.of("surveyor", "treasure", "graviton", "wayfinder", "cinderforge",
             "greenhand", "blastcore", "tnt_launcher", "soul_reaper", "rift");
 
