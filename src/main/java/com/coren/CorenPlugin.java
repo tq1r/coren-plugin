@@ -686,7 +686,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             for (ItemStack drop : block.getDrops(tool)) {
                 block.getWorld().dropItemNaturally(block.getLocation(), drop);
             }
-            int experience = block.getExpToDrop(tool);
+            int experience = extraEvent.getExpToDrop();
             if (experience > 0) {
                 ExperienceOrb orb = (ExperienceOrb) block.getWorld().spawnEntity(block.getLocation(), EntityType.EXPERIENCE_ORB);
                 orb.setExperience(experience);
