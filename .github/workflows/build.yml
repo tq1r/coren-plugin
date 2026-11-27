@@ -3,9 +3,15 @@ name: Build Coren
 on:
   push:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish the built JAR as a public release download
+        required: false
+        default: false
+        type: boolean
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -56,3 +62,10 @@ jobs:
           path: target/Coren.jar
           if-no-files-found: error
           retention-days: 14
+      - name: Publish public JAR download
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="coren-build-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" target/Coren.jar --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Coren build ${GITHUB_RUN_NUMBER}" --notes "Automated Coren Paper plugin build. The jar is compiled against the latest published Paper 26.2 API."
