@@ -6,6 +6,7 @@ import net.kyori.adventure.title.Title;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
 import org.bukkit.Tag;
 import org.bukkit.block.Block;
 import org.bukkit.Particle;
@@ -32,10 +33,12 @@ import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.AsyncPlayerChatEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.world.LootGenerateEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.inventory.meta.SkullMeta;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
@@ -55,6 +58,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ThreadLocalRandom;
 import java.time.Duration;
 
 public final class CorenPlugin extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
@@ -75,9 +79,13 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     private File homesFile;
     private YamlConfiguration homesYaml;
     private BukkitTask combatDisplayTask;
+    private NamespacedKey ringTypeKey;
+    private final Map<UUID, Long> surveyCooldowns = new HashMap<>();
+    private final Map<UUID, Long> gravitonCooldowns = new HashMap<>();
 
     @Override
     public void onEnable() {
+        ringTypeKey = new NamespacedKey(this, "ring_type");
         homesFile = new File(getDataFolder(), "homes.yml");
         loadHomes();
         loadFeaturePreferences();
@@ -135,6 +143,162 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
                 getLogger().warning("Skipping invalid homes owner UUID: " + uuidText);
             }
         }
+    }
+
+    private ItemStack createRing(RingType type) {
+        ItemStack ring = new ItemStack(type.icon);
+        ItemMeta meta = ring.getItemMeta();
+        meta.displayName(Component.text(type.displayName, type.color));
+        meta.lore(List.of(Component.text(type.description, NamedTextColor.GRAY),
+                Component.text("Keep it anywhere in your inventory", NamedTextColor.DARK_GRAY)));
+        meta.getPersistentDataContainer().set(ringTypeKey, PersistentDataType.STRING, type.id);
+        ring.setItemMeta(meta);
+        return ring;
+    }
+
+    private boolean hasRing(Player player, RingType type) {
+        for (ItemStack stack : player.getInventory().getContents()) {
+            if (stack == null || stack.getType().isAir() || !stack.hasItemMeta()) continue;
+            String id = stack.getItemMeta().getPersistentDataContainer().get(ringTypeKey, PersistentDataType.STRING);
+            if (type.id.equals(id)) return true;
+        }
+        return false;
+    }
+
+    @EventHandler
+    public void onStructureLoot(LootGenerateEvent event) {
+        if (event.getLootTable() == null || !event.getLootTable().getKey().getKey().startsWith("chests/")) return;
+        ThreadLocalRandom random = ThreadLocalRandom.current();
+        for (RingType type : RingType.values()) {
+            if (random.nextDouble() < 0.006) {
+                event.getLoot().add(createRing(type));
+                break;
+            }
+        }
+    }
+
+    private boolean isOre(Material material) {
+        return material.name().endsWith("_ORE") || material == Material.ANCIENT_DEBRIS;
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onRingOreBreak(BlockBreakEvent event) {
+        Player player = event.getPlayer();
+        Material material = event.getBlock().getType();
+        if (player.getGameMode() == org.bukkit.GameMode.CREATIVE || !event.isDropItems()) return;
+        if (!player.getInventory().getItemInMainHand().getType().name().endsWith("_PICKAXE")) return;
+
+        if (hasRing(player, RingType.TREASURE) && isOre(material)
+                && ThreadLocalRandom.current().nextDouble() < 0.08) {
+            ItemStack bonus = treasureDrop(material);
+            Location dropAt = event.getBlock().getLocation().add(0.5, 0.5, 0.5);
+            Bukkit.getScheduler().runTask(this, () -> {
+                if (player.isOnline() && dropAt.getWorld() != null) {
+                    dropAt.getWorld().dropItemNaturally(dropAt, bonus);
+                    play(player, Sound.ENTITY_ITEM_PICKUP, 0.5f, 1.35f);
+                }
+            });
+        }
+
+        if (hasRing(player, RingType.SURVEYOR) && isOre(material)) {
+            long now = System.currentTimeMillis();
+            if (surveyCooldowns.getOrDefault(player.getUniqueId(), 0L) <= now) {
+                surveyCooldowns.put(player.getUniqueId(), now + TimeUnit.SECONDS.toMillis(25));
+                Bukkit.getScheduler().runTask(this, () -> {
+                    if (player.isOnline()) scanForOres(player);
+                });
+            }
+        }
+    }
+
+    private ItemStack treasureDrop(Material ore) {
+        ThreadLocalRandom random = ThreadLocalRandom.current();
+        return switch (ore) {
+            case COAL_ORE, DEEPSLATE_COAL_ORE -> random.nextBoolean()
+                    ? new ItemStack(Material.GOLD_INGOT, 1) : new ItemStack(Material.TORCH, 8);
+            case COPPER_ORE, DEEPSLATE_COPPER_ORE -> new ItemStack(random.nextBoolean() ? Material.AMETHYST_SHARD : Material.COPPER_INGOT, random.nextInt(2, 5));
+            case IRON_ORE, DEEPSLATE_IRON_ORE -> new ItemStack(random.nextBoolean() ? Material.GOLD_INGOT : Material.IRON_INGOT, random.nextInt(2, 4));
+            case GOLD_ORE, DEEPSLATE_GOLD_ORE, NETHER_GOLD_ORE -> new ItemStack(random.nextBoolean() ? Material.GOLDEN_APPLE : Material.GOLD_INGOT, random.nextInt(1, 3));
+            case REDSTONE_ORE, DEEPSLATE_REDSTONE_ORE -> new ItemStack(random.nextBoolean() ? Material.TNT : Material.FIREWORK_ROCKET, random.nextInt(1, 3));
+            case LAPIS_ORE, DEEPSLATE_LAPIS_ORE -> new ItemStack(random.nextBoolean() ? Material.EXPERIENCE_BOTTLE : Material.ENCHANTED_BOOK, 1);
+            case DIAMOND_ORE, DEEPSLATE_DIAMOND_ORE -> new ItemStack(random.nextInt(5) == 0 ? Material.ENCHANTED_GOLDEN_APPLE : Material.ENDER_PEARL, random.nextInt(1, 3));
+            case EMERALD_ORE, DEEPSLATE_EMERALD_ORE -> new ItemStack(random.nextInt(5) == 0 ? Material.EMERALD_BLOCK : Material.EMERALD, random.nextInt(2, 5));
+            case NETHER_QUARTZ_ORE -> new ItemStack(random.nextBoolean() ? Material.BLAZE_ROD : Material.GLOWSTONE, random.nextInt(1, 4));
+            case ANCIENT_DEBRIS -> new ItemStack(random.nextInt(6) == 0 ? Material.NETHERITE_INGOT : Material.NETHERITE_SCRAP, 1);
+            default -> new ItemStack(Material.EMERALD, 1);
+        };
+    }
+
+    private void scanForOres(Player player) {
+        World world = player.getWorld();
+        Location origin = player.getLocation();
+        int ox = origin.getBlockX(), oy = origin.getBlockY(), oz = origin.getBlockZ();
+        int horizontalRadius = 16, verticalRadius = 10;
+        Set<Long> loadedChunks = new HashSet<>();
+        for (int cx = (ox - horizontalRadius) >> 4; cx <= (ox + horizontalRadius) >> 4; cx++) {
+            for (int cz = (oz - horizontalRadius) >> 4; cz <= (oz + horizontalRadius) >> 4; cz++) {
+                if (world.isChunkLoaded(cx, cz)) loadedChunks.add((((long) cx) << 32) ^ (cz & 0xffffffffL));
+            }
+        }
+        List<Block> found = new ArrayList<>();
+        int maxY = world.getMaxHeight() - 1;
+        int minY = world.getMinHeight();
+        for (int x = ox - horizontalRadius; x <= ox + horizontalRadius; x++) {
+            for (int z = oz - horizontalRadius; z <= oz + horizontalRadius; z++) {
+                long chunkKey = (((long) (x >> 4)) << 32) ^ ((z >> 4) & 0xffffffffL);
+                if (!loadedChunks.contains(chunkKey)) continue;
+                for (int y = Math.max(minY, oy - verticalRadius); y <= Math.min(maxY, oy + verticalRadius); y++) {
+                    Block block = world.getBlockAt(x, y, z);
+                    if (isOre(block.getType())) found.add(block);
+                }
+            }
+        }
+        found.sort(Comparator.comparingDouble(block -> block.getLocation().distanceSquared(origin)));
+        player.sendMessage(Component.text("Surveyor's Echo detected nearby ores:", NamedTextColor.AQUA));
+        for (Block ore : found.stream().limit(5).toList()) {
+            Location location = ore.getLocation();
+            player.sendMessage(Component.text(ore.getType().name().toLowerCase(Locale.ROOT).replace('_', ' ')
+                    + " at " + location.getBlockX() + ", " + location.getBlockY() + ", " + location.getBlockZ(), NamedTextColor.GRAY));
+            world.spawnParticle(Particle.END_ROD, location.clone().add(0.5, 0.5, 0.5), 8, 0.25, 0.25, 0.25, 0.01);
+        }
+        if (found.isEmpty()) player.sendMessage(Component.text("No ores found within 16 blocks.", NamedTextColor.GRAY));
+        play(player, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.6f, 1.2f);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onGravitonHit(EntityDamageByEntityEvent event) {
+        if (!(event.getEntity() instanceof Player target) || !(event.getDamager() instanceof Player attacker)) return;
+        if (!hasRing(attacker, RingType.GRAVITON)) return;
+        UUID uuid = attacker.getUniqueId();
+        long now = System.currentTimeMillis();
+        if (gravitonCooldowns.getOrDefault(uuid, 0L) > now || ThreadLocalRandom.current().nextDouble() >= 0.25) return;
+        gravitonCooldowns.put(uuid, now + TimeUnit.SECONDS.toMillis(12));
+        createGravityWell(attacker, target);
+    }
+
+    private void createGravityWell(Player attacker, Player target) {
+        World world = attacker.getWorld();
+        Location centerLocation = attacker.getLocation().clone();
+        List<Player> affected = world.getPlayers().stream()
+                .filter(player -> !player.equals(attacker))
+                .filter(player -> player.getLocation().distanceSquared(centerLocation) <= 64)
+                .toList();
+        attacker.sendMessage(Component.text("Graviton Ring triggered.", NamedTextColor.DARK_PURPLE));
+        play(target, Sound.BLOCK_BEACON_POWER_SELECT, 0.65f, 0.7f);
+        BukkitTask[] task = new BukkitTask[1];
+        task[0] = Bukkit.getScheduler().runTaskTimer(this, new Runnable() {
+            private int pulses = 0;
+            @Override public void run() {
+                if (pulses++ >= 8) { task[0].cancel(); return; }
+                world.spawnParticle(Particle.PORTAL, centerLocation, 28, 0.7, 0.8, 0.7, 0.12);
+                for (Player player : affected) {
+                    if (!player.isOnline() || player.getWorld() != world || player.getLocation().distanceSquared(centerLocation) > 100) continue;
+                    org.bukkit.util.Vector pull = centerLocation.toVector().subtract(player.getLocation().toVector());
+                    if (pull.lengthSquared() < 0.25) continue;
+                    player.setVelocity(pull.normalize().multiply(0.38).setY(0.12));
+                }
+            }
+        }, 0L, 3L);
     }
 
     private void saveHomes() {
@@ -875,6 +1039,24 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         private final UUID owner; private final Request request;
         private RequestHolder(UUID owner, Request request) { this.owner = owner; this.request = request; }
         @Override public Inventory getInventory() { return null; }
+    }
+
+    private enum RingType {
+        SURVEYOR("surveyor", "Surveyor's Echo Ring", Material.ECHO_SHARD, NamedTextColor.AQUA,
+                "Mining ore reveals nearby ore locations."),
+        TREASURE("treasure", "Treasure Ring", Material.GOLD_NUGGET, NamedTextColor.GOLD,
+                "Ores have a chance to drop rare bonus loot."),
+        GRAVITON("graviton", "Graviton Ring", Material.HEART_OF_THE_SEA, NamedTextColor.DARK_PURPLE,
+                "Melee hits can trigger an area gravity well.");
+
+        private final String id;
+        private final String displayName;
+        private final Material icon;
+        private final NamedTextColor color;
+        private final String description;
+        RingType(String id, String displayName, Material icon, NamedTextColor color, String description) {
+            this.id = id; this.displayName = displayName; this.icon = icon; this.color = color; this.description = description;
+        }
     }
 
     private record Home(String name, Location location) { }
