@@ -19,11 +19,29 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
+      - name: Resolve latest published Paper 26.2 API
+        id: paper-api
+        shell: bash
+        run: |
+          curl --fail --silent --show-error --location https://repo.papermc.io/repository/maven-public/io/papermc/paper/paper-api/maven-metadata.xml -o paper-metadata.xml
+          python3 - <<'PY'
+          import os, re, xml.etree.ElementTree as ET
+          root = ET.parse('paper-metadata.xml').getroot()
+          versions = [node.text for node in root.iter() if node.tag.endswith('version') and node.text]
+          builds = [(int(m.group(1)), value) for value in versions
+                    if (m := re.fullmatch(r'26\.2\.build\.(\d+)-stable', value))]
+          if not builds:
+              raise SystemExit('No published stable Paper 26.2 API versions found in Maven metadata')
+          version = max(builds)[1]
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'version={version}\n')
+          print(f'Using published Paper API {version}')
+          PY
       - name: Build plugin
         shell: bash
         run: |
           set +e
-          mvn --batch-mode --no-transfer-progress clean package > build.log 2>&1
+          mvn --batch-mode --no-transfer-progress -Dpaper.api.version=${{ steps.paper-api.outputs.version }} clean package > build.log 2>&1
           result=$?
           cat build.log
           if [ "$result" -ne 0 ]; then
