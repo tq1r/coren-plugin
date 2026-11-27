@@ -67,4 +67,4 @@ The supplied ten ring artworks are bundled in the plugin and copied on first sta
 
 ## Geyser compatibility
 
-Gameplay commands and potion effects use Paper/Bukkit APIs rather than Java-client-only commands or packets. `/nv` uses the standard night-vision effect and is usable by Java and Geyser/Bedrock players. Custom ring item models still require a compatible client resource pack setup; Bedrock clients may need the pack configured through Geyser separately.
+Gameplay commands and potion effects use Paper/Bukkit APIs rather than Java-client-only commands or packets. `/nv` uses the standard night-vision effect and is usable by Java and Geyser/Bedrock players. For Bedrock/Geyser clients, night vision uses a finite 20-minute effect duration and is refreshed at most once per minute when under five minutes remain, rather than sending an extremely large duration. Custom ring item models still require a compatible client resource pack setup; Bedrock clients may need the pack configured through Geyser separately.

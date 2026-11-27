@@ -97,6 +97,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     private File homesFile;
     private YamlConfiguration homesYaml;
     private BukkitTask combatDisplayTask;
+    private BukkitTask nightVisionRefreshTask;
     private NamespacedKey ringTypeKey;
     private NamespacedKey wayfinderOwnerKey;
     private NamespacedKey wayfinderNameKey;
@@ -135,6 +136,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
                 }
             }
         }, 20L, 20L);
+        nightVisionRefreshTask = Bukkit.getScheduler().runTaskTimer(this, this::refreshNightVisionPlayers, 1200L, 1200L);
         getLogger().info("Coren enabled: homes, teleport requests, combat tags, veinminer, and tree chopper.");
     }
 
@@ -143,6 +145,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         warmups.values().forEach(BukkitTask::cancel);
         warmups.clear();
         if (combatDisplayTask != null) combatDisplayTask.cancel();
+        if (nightVisionRefreshTask != null) nightVisionRefreshTask.cancel();
         saveHomes();
     }
 
@@ -602,7 +605,16 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     private void applyNightVision(Player player) {
         if (!nightVisionEnabled.contains(player.getUniqueId())) return;
         player.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.NIGHT_VISION,
-                Integer.MAX_VALUE, 0, true, false, false));
+                24_000, 0, true, false, false), true);
+    }
+
+    private void refreshNightVisionPlayers() {
+        for (UUID uuid : nightVisionEnabled) {
+            Player player = Bukkit.getPlayer(uuid);
+            if (player == null) continue;
+            org.bukkit.potion.PotionEffect effect = player.getPotionEffect(org.bukkit.potion.PotionEffectType.NIGHT_VISION);
+            if (effect == null || effect.getDuration() <= 6_000) applyNightVision(player);
+        }
     }
 
     @EventHandler
