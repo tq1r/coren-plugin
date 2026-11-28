@@ -306,6 +306,15 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         });
     }
 
+    @EventHandler(ignoreCancelled = true)
+    public void onRingBlockPlace(BlockPlaceEvent event) {
+        ItemStack item = event.getItemInHand();
+        if (item == null || !item.hasItemMeta()
+                || !item.getItemMeta().getPersistentDataContainer().has(ringTypeKey, PersistentDataType.STRING)) return;
+        event.setCancelled(true);
+        event.getPlayer().sendMessage(Component.text("Rings are keepsakes and cannot be placed as blocks.", NamedTextColor.GOLD));
+    }
+
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onGreenhandBreak(BlockBreakEvent event) {
         Player player = event.getPlayer();
