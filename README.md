@@ -36,7 +36,7 @@ Coren checks the latest public GitHub release on startup and every 12 hours. Whe
 
 ## Always-on mining
 
-Vein mining and tree chopping are always active; there are no toggle commands. Vein mining breaks up to 64 connected blocks of the same ore and awards the normal randomized XP for each eligible ore (Silk Touch still suppresses XP). Tree chopping breaks up to 64 connected log blocks only when the starting log is near leaf blocks, so logs in ordinary builds are left alone unless they are next to foliage.
+Vein mining and tree chopping are always active; there are no toggle commands. Vein mining breaks up to 64 connected blocks of the same ore and awards the normal randomized XP for each eligible ore (Silk Touch still suppresses XP). Tree chopping breaks up to 64 connected log and leaf blocks only when the starting log is near leaves, so logs in ordinary builds are left alone unless they are next to foliage. Leaf drops use the normal block loot with the held tool, so saplings and oak/dark-oak apples can still drop (and Silk Touch/Fortune behave normally).
 
 ## Rings
 

@@ -1146,7 +1146,8 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
                         Block next = current.getRelative(dx, dy, dz);
                         BlockKey key = BlockKey.of(next);
                         if (!visited.add(key)) continue;
-                        boolean connected = vein ? next.getType() == origin.getType() : Tag.LOGS.isTagged(next.getType());
+                        boolean connected = vein ? next.getType() == origin.getType()
+                                : Tag.LOGS.isTagged(next.getType()) || Tag.LEAVES.isTagged(next.getType());
                         if (!connected) continue;
                         queue.addLast(next);
                         if (breakExtraBlock(player, next)) extraBlocks++;
@@ -1181,7 +1182,8 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         block.setType(Material.AIR);
         block.getWorld().spawnParticle(Particle.BLOCK, block.getLocation().add(0.5, 0.5, 0.5), 8,
                 0.25, 0.25, 0.25, brokenType.createBlockData());
-        Sound breakSound = Tag.LOGS.isTagged(brokenType) ? Sound.BLOCK_WOOD_BREAK : Sound.BLOCK_STONE_BREAK;
+        Sound breakSound = Tag.LOGS.isTagged(brokenType) ? Sound.BLOCK_WOOD_BREAK
+                : Tag.LEAVES.isTagged(brokenType) ? Sound.BLOCK_GRASS_BREAK : Sound.BLOCK_STONE_BREAK;
         block.getWorld().playSound(block.getLocation(), breakSound, 0.35f, 1.1f);
         if (tool.getType().getMaxDurability() > 0 && player.getInventory().getItemInMainHand().equals(tool)) {
             tool.damage(1, player);
