@@ -40,7 +40,7 @@ Vein mining and tree chopping are always active; there are no toggle commands. V
 
 ## Rings
 
-All ten rings are rare structure-chest loot. The first time a naturally generated structure chest is opened, it has a 2% chance to add one random ring to the chest loot, which is placed into an available slot. Finding one triggers a server-wide announcement, a title for the discoverer, and a burst of particles and sound at the chest. Player-placed chests do not qualify. Keep a ring anywhere in your inventory; duplicate copies do not amplify its effect. Different ring effects can work together.
+All ten rings are rare structure-chest loot. The first time a naturally generated structure chest is opened, it has a 5% chance to add one random ring to the chest loot, which is placed into an available slot. Finding one triggers a server-wide announcement, a title for the discoverer, and a burst of particles and sound at the chest. Player-placed chests do not qualify. Keep a ring anywhere in your inventory; duplicate copies do not amplify its effect. Different ring effects can work together.
 
 ### Utility rings
 

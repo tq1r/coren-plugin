@@ -221,7 +221,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     public void onStructureLoot(LootGenerateEvent event) {
         if (event.getLootTable() == null || !event.getLootTable().getKey().getKey().startsWith("chests/")) return;
         ThreadLocalRandom random = ThreadLocalRandom.current();
-        if (random.nextDouble() < 0.02) {
+        if (random.nextDouble() < 0.05) {
             RingType type = RingType.values()[random.nextInt(RingType.values().length)];
             // LootGenerateEvent runs when the natural loot chest is first opened; the item is then assigned an empty slot.
             event.getLoot().add(createRing(type));
