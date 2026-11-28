@@ -10,7 +10,7 @@ Coren is a Paper plugin with homes, teleport requests, combat tags, vein mining,
 - Build: `mvn clean package`
 - Output: `target/Coren.jar`
 
-Install the jar in the server's `plugins/` directory and restart. Homes persist in `plugins/Coren/homes.yml`; player preferences and updater settings persist in `plugins/Coren/config.yml`.
+Install the jar in the server's `plugins/` directory and restart. Homes persist in `plugins/Coren/homes.yml`; night-vision preferences and updater settings persist in `plugins/Coren/config.yml`.
 
 ## Automatic updates
 
@@ -29,16 +29,18 @@ Coren checks the latest public GitHub release on startup and every 12 hours. Whe
 | `/tpaccept` | Open the incoming request menu. |
 | `/tpaccept <player>` | Accept the matching request directly. |
 | `/tpdeny [player]` | Deny an incoming request. |
-| `/veinminer [on|off]` or `/vm` | Toggle mining connected ore blocks (up to 64 total per break). Experience-yielding ores grant XP for each block; Silk Touch suppresses it. Off by default. |
-| `/treechopper [on|off]` or `/treechop` | Toggle chopping connected logs (up to 64 total per break). Off by default. |
-| `/nv [on|off]` | Toggle night vision; the setting persists across relogs and server restarts. |
+| `/nv [on|off]` | Toggle night vision; the setting persists across relogs, deaths, and totem revives. |
 | `/coren` | Show plugin and combat-tag status. |
 | `/coren reload` | Reload persisted homes (requires `coren.admin`). |
 | `/coren update` | Manually check GitHub for a newer Coren release and stage it (requires `coren.admin`). |
 
+## Always-on mining
+
+Vein mining and tree chopping are always active; there are no toggle commands. Vein mining breaks up to 64 connected blocks of the same ore and awards the normal randomized XP for each eligible ore (Silk Touch still suppresses XP). Tree chopping breaks up to 64 connected log blocks only when the starting log is near leaf blocks, so logs in ordinary builds are left alone unless they are next to foliage.
+
 ## Rings
 
-All ten rings are rare structure-chest loot. The first time a naturally generated structure chest is opened, it has a 1% chance to add one random ring to the chest loot, which is placed into an available slot. Player-placed chests do not qualify. Keep a ring anywhere in your inventory; duplicate copies do not amplify its effect. Different ring effects can work together.
+All ten rings are rare structure-chest loot. The first time a naturally generated structure chest is opened, it has a 2% chance to add one random ring to the chest loot, which is placed into an available slot. Player-placed chests do not qualify. Keep a ring anywhere in your inventory; duplicate copies do not amplify its effect. Different ring effects can work together.
 
 ### Utility rings
 

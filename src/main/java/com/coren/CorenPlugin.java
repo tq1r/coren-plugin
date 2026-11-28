@@ -31,6 +31,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.EntityResurrectEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
@@ -87,8 +88,6 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     private final Map<UUID, BukkitTask> warmups = new HashMap<>();
     private final Map<UUID, Request> incoming = new HashMap<>();
     private final Map<UUID, String> renamePrompts = new ConcurrentHashMap<>();
-    private final Set<UUID> veinminerEnabled = new HashSet<>();
-    private final Set<UUID> treechopperEnabled = new HashSet<>();
     private final Set<UUID> nightVisionEnabled = new HashSet<>();
     private final Set<UUID> processingChainBreak = new HashSet<>();
     private File homesFile;
@@ -124,7 +123,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             getConfig().set("updates.auto-download", true);
             saveConfig();
         }
-        loadFeaturePreferences();
+        loadPlayerPreferences();
         lastStagedBuild = getConfig().getInt("updates.last-staged-build", 0);
         autoUpdater = new CorenAutoUpdater(this);
         if (getConfig().getBoolean("updates.auto-download", true)) {
@@ -132,7 +131,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             updateCheckTask = Bukkit.getScheduler().runTaskTimerAsynchronously(this,
                     () -> autoUpdater.checkAndStage(lastStagedBuild, null), 864_000L, 864_000L);
         }
-        for (String name : List.of("home", "sethome", "delhome", "tpa", "tpahere", "tpaccept", "tpdeny", "veinminer", "treechopper", "nv", "coren")) {
+        for (String name : List.of("home", "sethome", "delhome", "tpa", "tpahere", "tpaccept", "tpdeny", "nv", "coren")) {
             if (getCommand(name) != null) {
                 getCommand(name).setExecutor(this);
                 getCommand(name).setTabCompleter(this);
@@ -148,7 +147,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             }
         }, 20L, 20L);
         nightVisionRefreshTask = Bukkit.getScheduler().runTaskTimer(this, this::refreshNightVisionPlayers, 1200L, 1200L);
-        getLogger().info("Coren enabled: homes, teleport requests, combat tags, veinminer, and tree chopper.");
+        getLogger().info("Coren enabled: homes, teleport requests, combat tags, always-on veinminer/tree chopper, and ten rings.");
     }
 
     @Override
@@ -222,7 +221,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     public void onStructureLoot(LootGenerateEvent event) {
         if (event.getLootTable() == null || !event.getLootTable().getKey().getKey().startsWith("chests/")) return;
         ThreadLocalRandom random = ThreadLocalRandom.current();
-        if (random.nextDouble() < 0.01) {
+        if (random.nextDouble() < 0.02) {
             RingType type = RingType.values()[random.nextInt(RingType.values().length)];
             // LootGenerateEvent runs when the natural loot chest is first opened; the item is then assigned an empty slot.
             event.getLoot().add(createRing(type));
@@ -563,9 +562,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         }
     }
 
-    private void loadFeaturePreferences() {
-        loadUuidSet(getConfig().getStringList("veinminer.enabled-players"), veinminerEnabled);
-        loadUuidSet(getConfig().getStringList("treechopper.enabled-players"), treechopperEnabled);
+    private void loadPlayerPreferences() {
         loadUuidSet(getConfig().getStringList("nightvision.enabled-players"), nightVisionEnabled);
     }
 
@@ -579,26 +576,9 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         }
     }
 
-    private void saveFeaturePreferences() {
-        getConfig().set("veinminer.enabled-players", veinminerEnabled.stream().map(UUID::toString).sorted().toList());
-        getConfig().set("treechopper.enabled-players", treechopperEnabled.stream().map(UUID::toString).sorted().toList());
+    private void saveNightVisionPreference() {
         getConfig().set("nightvision.enabled-players", nightVisionEnabled.stream().map(UUID::toString).sorted().toList());
         saveConfig();
-    }
-
-    private void toggleFeature(Player player, String[] args, boolean veinminer) {
-        if (args.length > 1 || (args.length == 1 && !args[0].equalsIgnoreCase("on") && !args[0].equalsIgnoreCase("off"))) {
-            player.sendMessage(Component.text("Usage: /" + (veinminer ? "veinminer" : "treechopper") + " [on|off]", NamedTextColor.RED));
-            return;
-        }
-        Set<UUID> enabled = veinminer ? veinminerEnabled : treechopperEnabled;
-        UUID uuid = player.getUniqueId();
-        boolean turnOn = args.length == 0 ? !enabled.contains(uuid) : args[0].equalsIgnoreCase("on");
-        if (turnOn) enabled.add(uuid); else enabled.remove(uuid);
-        saveFeaturePreferences();
-        String feature = veinminer ? "Veinminer" : "Tree chopper";
-        player.sendMessage(Component.text(feature + (turnOn ? " enabled." : " disabled."), turnOn ? NamedTextColor.GREEN : NamedTextColor.YELLOW));
-        play(player, turnOn ? Sound.BLOCK_NOTE_BLOCK_CHIME : Sound.BLOCK_NOTE_BLOCK_BASS, 0.55f, turnOn ? 1.2f : 0.8f);
     }
 
     private void toggleNightVision(Player player, String[] args) {
@@ -615,7 +595,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             nightVisionEnabled.remove(uuid);
             player.removePotionEffect(org.bukkit.potion.PotionEffectType.NIGHT_VISION);
         }
-        saveFeaturePreferences();
+        saveNightVisionPreference();
         player.sendMessage(Component.text("Night vision " + (turnOn ? "enabled." : "disabled."), turnOn ? NamedTextColor.GREEN : NamedTextColor.YELLOW));
     }
 
@@ -644,6 +624,12 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         Bukkit.getScheduler().runTask(this, () -> applyNightVision(event.getPlayer()));
     }
 
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onNightVisionResurrect(EntityResurrectEvent event) {
+        if (!(event.getEntity() instanceof Player player)) return;
+        Bukkit.getScheduler().runTaskLater(this, () -> applyNightVision(player), 1L);
+    }
+
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         String cmd = command.getName().toLowerCase(Locale.ROOT);
@@ -663,8 +649,6 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             case "tpahere" -> createRequest(player, args, true);
             case "tpaccept" -> acceptCommand(player, args);
             case "tpdeny" -> denyCommand(player, args);
-            case "veinminer" -> toggleFeature(player, args, true);
-            case "treechopper" -> toggleFeature(player, args, false);
             case "nv" -> toggleNightVision(player, args);
             default -> player.sendMessage(Component.text("Unknown Coren command.", NamedTextColor.RED));
         }
@@ -695,7 +679,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             sender.sendMessage(Component.text("Coren homes reloaded.", NamedTextColor.GREEN));
             return true;
         }
-        sender.sendMessage(Component.text("Coren: homes, teleport requests, combat protection, veinminer, tree chopper, and ten rings.", NamedTextColor.AQUA));
+        sender.sendMessage(Component.text("Coren: homes, teleport requests, combat protection, always-on veinminer/tree chopper, and ten rings.", NamedTextColor.AQUA));
         sender.sendMessage(Component.text("Admins: /coren reload, /coren update", NamedTextColor.GRAY));
         if (sender instanceof Player player) {
             long left = combatRemaining(player.getUniqueId());
@@ -1097,8 +1081,8 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         UUID uuid = player.getUniqueId();
         if (processingChainBreak.contains(uuid)) return;
         Block origin = event.getBlock();
-        boolean vein = veinminerEnabled.contains(uuid) && isOre(origin.getType());
-        boolean tree = treechopperEnabled.contains(uuid) && Tag.LOGS.isTagged(origin.getType());
+        boolean vein = isOre(origin.getType());
+        boolean tree = isTreeLog(origin);
         if (!vein && !tree) return;
         processingChainBreak.add(uuid);
         try {
@@ -1106,6 +1090,23 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         } finally {
             processingChainBreak.remove(uuid);
         }
+    }
+
+    private boolean isTreeLog(Block block) {
+        if (!Tag.LOGS.isTagged(block.getType())) return false;
+        World world = block.getWorld();
+        for (int dy = -2; dy <= 24; dy++) {
+            for (int dx = -4; dx <= 4; dx++) {
+                for (int dz = -4; dz <= 4; dz++) {
+                    if (dx * dx + dz * dz > 25) continue;
+                    int leafX = block.getX() + dx;
+                    int leafZ = block.getZ() + dz;
+                    if (!world.isChunkLoaded(leafX >> 4, leafZ >> 4)) continue;
+                    if (Tag.LEAVES.isTagged(world.getBlockAt(leafX, block.getY() + dy, leafZ).getType())) return true;
+                }
+            }
+        }
+        return false;
     }
 
     private boolean isOre(Material material) {
@@ -1318,7 +1319,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         if (name.equals("coren")) {
             if (args.length == 1) return List.of("reload", "update").stream().filter(value -> value.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
         }
-        if ((name.equals("veinminer") || name.equals("treechopper") || name.equals("nv")) && args.length == 1) {
+        if (name.equals("nv") && args.length == 1) {
             return List.of("on", "off").stream().filter(option -> option.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
         }
         if (sender instanceof Player player) {
