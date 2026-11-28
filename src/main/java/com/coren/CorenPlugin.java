@@ -225,7 +225,25 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             RingType type = RingType.values()[random.nextInt(RingType.values().length)];
             // LootGenerateEvent runs when the natural loot chest is first opened; the item is then assigned an empty slot.
             event.getLoot().add(createRing(type));
+            Location chest = event.getLootContext().getLocation().clone();
+            Player discoverer = event.getLootContext().getKiller() instanceof Player player ? player : null;
+            Bukkit.getScheduler().runTask(this, () -> announceRingDiscovery(chest, type, discoverer));
         }
+    }
+
+    private void announceRingDiscovery(Location chest, RingType type, Player discoverer) {
+        if (chest.getWorld() == null) return;
+        Location center = chest.clone().add(0.5, 1.0, 0.5);
+        World world = center.getWorld();
+        world.spawnParticle(Particle.TOTEM_OF_UNDYING, center, 36, 0.45, 0.7, 0.45, 0.12);
+        world.spawnParticle(Particle.END_ROD, center, 22, 0.65, 0.8, 0.65, 0.025);
+        world.playSound(center, Sound.ENTITY_PLAYER_LEVELUP, 0.9f, 1.2f);
+        if (discoverer != null && discoverer.isOnline()) {
+            discoverer.showTitle(Title.title(Component.text("RELIC DISCOVERED", NamedTextColor.GOLD),
+                    Component.text(type.displayName, type.color)));
+        }
+        String finderName = discoverer == null ? "Someone" : discoverer.getName();
+        Bukkit.broadcast(Component.text(finderName + " discovered the " + type.displayName + "!", NamedTextColor.GOLD));
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
