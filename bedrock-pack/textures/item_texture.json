@@ -1,0 +1,56 @@
+{
+  "resource_pack_name": "Coren Ancient Rings (Geyser/Bedrock)",
+  "texture_name": "atlas.items",
+  "texture_data": {
+    "coren_surveyor_ring": {
+      "textures": [
+        "textures/items/coren_surveyor_ring"
+      ]
+    },
+    "coren_treasure_ring": {
+      "textures": [
+        "textures/items/coren_treasure_ring"
+      ]
+    },
+    "coren_graviton_ring": {
+      "textures": [
+        "textures/items/coren_graviton_ring"
+      ]
+    },
+    "coren_wayfinder_ring": {
+      "textures": [
+        "textures/items/coren_wayfinder_ring"
+      ]
+    },
+    "coren_cinderforge_ring": {
+      "textures": [
+        "textures/items/coren_cinderforge_ring"
+      ]
+    },
+    "coren_greenhand_ring": {
+      "textures": [
+        "textures/items/coren_greenhand_ring"
+      ]
+    },
+    "coren_blastcore_ring": {
+      "textures": [
+        "textures/items/coren_blastcore_ring"
+      ]
+    },
+    "coren_tnt_launcher_ring": {
+      "textures": [
+        "textures/items/coren_tnt_launcher_ring"
+      ]
+    },
+    "coren_soul_reaper_ring": {
+      "textures": [
+        "textures/items/coren_soul_reaper_ring"
+      ]
+    },
+    "coren_rift_ring": {
+      "textures": [
+        "textures/items/coren_rift_ring"
+      ]
+    }
+  }
+}

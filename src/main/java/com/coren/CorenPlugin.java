@@ -55,11 +55,15 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.inventory.meta.SkullMeta;
+import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -117,6 +121,13 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         if (!getDataFolder().exists()) getDataFolder().mkdirs();
         File ringPack = new File(getDataFolder(), "Coren-Rings-Resource-Pack.zip");
         if (!ringPack.exists()) saveResource("Coren-Rings-Resource-Pack.zip", false);
+        if (!new File(getDataFolder(), "Coren-Rings-Bedrock.mcpack").exists()) {
+            saveResource("Coren-Rings-Bedrock.mcpack", false);
+        }
+        if (!new File(getDataFolder(), "Coren-Geyser-Custom-Items.json").exists()) {
+            saveResource("Coren-Geyser-Custom-Items.json", false);
+        }
+        installGeyserPack();
         homesFile = new File(getDataFolder(), "homes.yml");
         loadHomes();
         if (!getConfig().contains("updates.auto-download")) {
@@ -158,6 +169,26 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         if (nightVisionRefreshTask != null) nightVisionRefreshTask.cancel();
         if (updateCheckTask != null) updateCheckTask.cancel();
         saveHomes();
+    }
+
+    private void installGeyserPack() {
+        Plugin geyser = getServer().getPluginManager().getPlugin("Geyser-Spigot");
+        if (geyser == null) geyser = getServer().getPluginManager().getPlugin("Geyser");
+        if (geyser == null || !geyser.isEnabled()) return;
+        try {
+            Path geyserFolder = geyser.getDataFolder().toPath();
+            Path packsFolder = geyserFolder.resolve("packs");
+            Path mappingsFolder = geyserFolder.resolve("custom_mappings");
+            Files.createDirectories(packsFolder);
+            Files.createDirectories(mappingsFolder);
+            Files.copy(new File(getDataFolder(), "Coren-Rings-Bedrock.mcpack").toPath(),
+                    packsFolder.resolve("Coren-Rings-Bedrock.mcpack"), StandardCopyOption.REPLACE_EXISTING);
+            Files.copy(new File(getDataFolder(), "Coren-Geyser-Custom-Items.json").toPath(),
+                    mappingsFolder.resolve("coren-rings.json"), StandardCopyOption.REPLACE_EXISTING);
+            getLogger().info("Installed the Coren Bedrock ring pack and Geyser item mappings. Restart the server once to load them in Geyser.");
+        } catch (IOException exception) {
+            getLogger().warning("Could not install the Coren Bedrock pack into Geyser: " + exception.getMessage());
+        }
     }
 
     void recordStagedBuild(int build) {
@@ -203,6 +234,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         meta.lore(List.of(Component.text(type.description, NamedTextColor.GRAY),
                 Component.text("Keep it anywhere in your inventory", NamedTextColor.DARK_GRAY)));
         meta.getPersistentDataContainer().set(ringTypeKey, PersistentDataType.STRING, type.id);
+        meta.setCustomModelData(type.customModelData);
         meta.setItemModel(new NamespacedKey("coren", "ring/" + type.id));
         ring.setItemMeta(meta);
         return ring;
@@ -682,7 +714,56 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         return true;
     }
 
+    private void giveRingCommand(CommandSender sender, String[] args) {
+        if (!sender.isOp()) {
+            sender.sendMessage(Component.text("Only server operators can give rings.", NamedTextColor.RED));
+            return;
+        }
+        if (args.length != 3) {
+            sender.sendMessage(Component.text("Usage: /coren give <user> <ring>", NamedTextColor.RED));
+            sender.sendMessage(Component.text("Rings: surveyor, treasure, graviton, wayfinder, cinderforge, greenhand, blastcore, tnt_launcher, soul_reaper, rift", NamedTextColor.GRAY));
+            return;
+        }
+        Player target = Bukkit.getPlayer(args[1]);
+        if (target == null) {
+            sender.sendMessage(Component.text("That player is not online.", NamedTextColor.RED));
+            return;
+        }
+        RingType type = resolveRingType(args[2]);
+        if (type == null) {
+            sender.sendMessage(Component.text("Unknown ring. Use /coren give " + target.getName() + " <ring>.", NamedTextColor.RED));
+            return;
+        }
+        ItemStack ring = createRing(type);
+        Map<Integer, ItemStack> overflow = target.getInventory().addItem(ring);
+        overflow.values().forEach(item -> target.getWorld().dropItemNaturally(target.getLocation(), item));
+        target.sendMessage(Component.text("You received " + type.displayName + ".", type.color));
+        sender.sendMessage(Component.text("Gave " + type.displayName + " to " + target.getName() + ".", NamedTextColor.GREEN));
+    }
+
+    private RingType resolveRingType(String input) {
+        String normalized = input.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "_");
+        while (normalized.startsWith("_")) normalized = normalized.substring(1);
+        while (normalized.endsWith("_")) normalized = normalized.substring(0, normalized.length() - 1);
+        if (normalized.endsWith("_ring")) normalized = normalized.substring(0, normalized.length() - 5);
+        if (normalized.equals("soul")) normalized = "soul_reaper";
+        if (normalized.equals("survey")) normalized = "surveyor";
+        if (normalized.equals("cinder")) normalized = "cinderforge";
+        if (normalized.equals("green")) normalized = "greenhand";
+        if (normalized.equals("blast")) normalized = "blastcore";
+        if (normalized.equals("tnt")) normalized = "tnt_launcher";
+        for (RingType type : RingType.values()) {
+            String displayId = type.displayName.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "_");
+            if (type.id.equals(normalized) || displayId.equals(normalized)) return type;
+        }
+        return null;
+    }
+
     private boolean corenCommand(CommandSender sender, String[] args) {
+        if (args.length > 0 && args[0].equalsIgnoreCase("give")) {
+            giveRingCommand(sender, args);
+            return true;
+        }
         if (args.length > 0 && args[0].equalsIgnoreCase("update")) {
             if (!sender.hasPermission("coren.admin")) {
                 sender.sendMessage(Component.text("You do not have permission.", NamedTextColor.RED));
@@ -707,7 +788,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             return true;
         }
         sender.sendMessage(Component.text("Coren: homes, teleport requests, combat protection, always-on veinminer/tree chopper, and ten rings.", NamedTextColor.AQUA));
-        sender.sendMessage(Component.text("Admins: /coren reload, /coren update", NamedTextColor.GRAY));
+        sender.sendMessage(Component.text("Admins: /coren reload, /coren update, /coren give <user> <ring> (OP only)", NamedTextColor.GRAY));
         if (sender instanceof Player player) {
             long left = combatRemaining(player.getUniqueId());
             player.sendMessage(left > 0
@@ -1346,7 +1427,21 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         String name = command.getName().toLowerCase(Locale.ROOT);
         List<String> choices = new ArrayList<>();
         if (name.equals("coren")) {
-            if (args.length == 1) return List.of("reload", "update").stream().filter(value -> value.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
+            String prefix = args.length == 0 ? "" : args[args.length - 1].toLowerCase(Locale.ROOT);
+            if (args.length == 1) {
+                if (sender.hasPermission("coren.admin")) choices.addAll(List.of("reload", "update"));
+                if (sender.isOp()) choices.add("give");
+                return choices.stream().filter(value -> value.startsWith(prefix)).sorted().toList();
+            }
+            if (args.length == 2 && args[0].equalsIgnoreCase("give") && sender.isOp()) {
+                choices.addAll(Bukkit.getOnlinePlayers().stream().map(Player::getName).toList());
+                return choices.stream().filter(value -> value.toLowerCase(Locale.ROOT).startsWith(prefix)).sorted().toList();
+            }
+            if (args.length == 3 && args[0].equalsIgnoreCase("give") && sender.isOp()) {
+                choices.addAll(List.of("surveyor", "treasure", "graviton", "wayfinder", "cinderforge", "greenhand", "blastcore", "tnt_launcher", "soul_reaper", "soul", "rift"));
+                return choices.stream().filter(value -> value.startsWith(prefix)).sorted().toList();
+            }
+            return choices;
         }
         if (name.equals("nv") && args.length == 1) {
             return List.of("on", "off").stream().filter(option -> option.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
@@ -1363,7 +1458,6 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
                 if (requester != null) choices.add(requester.getName());
             }
         }
-        if (name.equals("coren") && args.length == 1 && sender.hasPermission("coren.admin")) choices.add("reload");
         String prefix = args.length == 0 ? "" : args[args.length - 1].toLowerCase(Locale.ROOT);
         return choices.stream().filter(choice -> choice.toLowerCase(Locale.ROOT).startsWith(prefix)).sorted(Comparator.naturalOrder()).toList();
     }
@@ -1396,34 +1490,36 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     }
 
     private enum RingType {
-        SURVEYOR("surveyor", "Surveyor's Echo Ring", Material.ECHO_SHARD, NamedTextColor.AQUA,
+        SURVEYOR("surveyor", 26001, "Surveyor's Echo Ring", Material.ECHO_SHARD, NamedTextColor.AQUA,
                 "Mining ore reveals nearby ore locations."),
-        TREASURE("treasure", "Treasure Ring", Material.GOLD_NUGGET, NamedTextColor.GOLD,
+        TREASURE("treasure", 26002, "Treasure Ring", Material.GOLD_NUGGET, NamedTextColor.GOLD,
                 "Ores have a chance to drop rare bonus loot."),
-        GRAVITON("graviton", "Graviton Ring", Material.HEART_OF_THE_SEA, NamedTextColor.DARK_PURPLE,
+        GRAVITON("graviton", 26003, "Graviton Ring", Material.HEART_OF_THE_SEA, NamedTextColor.DARK_PURPLE,
                 "Melee hits can trigger an area gravity well."),
-        WAYFINDER("wayfinder", "Wayfinder Ring", Material.COMPASS, NamedTextColor.GREEN,
+        WAYFINDER("wayfinder", 26004, "Wayfinder Ring", Material.COMPASS, NamedTextColor.GREEN,
                 "Touch a dropped item from another player to trace their approximate location."),
-        CINDERFORGE("cinderforge", "Cinderforge Ring", Material.FURNACE, NamedTextColor.GOLD,
+        CINDERFORGE("cinderforge", 26005, "Cinderforge Ring", Material.FURNACE, NamedTextColor.GOLD,
                 "Automatically smelts iron, gold, and copper ore drops."),
-        GREENHAND("greenhand", "Greenhand Ring", Material.WHEAT_SEEDS, NamedTextColor.GREEN,
+        GREENHAND("greenhand", 26006, "Greenhand Ring", Material.WHEAT_SEEDS, NamedTextColor.GREEN,
                 "Replants mature crops for free; harvests can duplicate produce."),
-        BLASTCORE("blastcore", "Blastcore Ring", Material.FIRE_CHARGE, NamedTextColor.RED,
+        BLASTCORE("blastcore", 26007, "Blastcore Ring", Material.FIRE_CHARGE, NamedTextColor.RED,
                 "Melee hits can trigger a destructive blast wave."),
-        TNT_LAUNCHER("tnt_launcher", "TNT Launcher Ring", Material.TNT, NamedTextColor.DARK_RED,
+        TNT_LAUNCHER("tnt_launcher", 26008, "TNT Launcher Ring", Material.TNT, NamedTextColor.DARK_RED,
                 "Arrow hits can trigger a terrain-breaking explosion."),
-        SOUL_REAPER("soul_reaper", "Soul Reaper Ring", Material.SOUL_SAND, NamedTextColor.DARK_PURPLE,
+        SOUL_REAPER("soul_reaper", 26009, "Soul Reaper Ring", Material.SOUL_SAND, NamedTextColor.DARK_PURPLE,
                 "Melee hits have a chance to steal health from your target."),
-        RIFT("rift", "Rift Ring", Material.ENDER_PEARL, NamedTextColor.LIGHT_PURPLE,
+        RIFT("rift", 26010, "Rift Ring", Material.ENDER_PEARL, NamedTextColor.LIGHT_PURPLE,
                 "Melee hits can rend a target with bonus damage and a brief slow.");
 
         private final String id;
+        private final int customModelData;
         private final String displayName;
         private final Material icon;
         private final NamedTextColor color;
         private final String description;
-        RingType(String id, String displayName, Material icon, NamedTextColor color, String description) {
-            this.id = id; this.displayName = displayName; this.icon = icon; this.color = color; this.description = description;
+        RingType(String id, int customModelData, String displayName, Material icon, NamedTextColor color, String description) {
+            this.id = id; this.customModelData = customModelData; this.displayName = displayName;
+            this.icon = icon; this.color = color; this.description = description;
         }
     }
 

@@ -40,7 +40,7 @@ Vein mining and tree chopping are always active; there are no toggle commands. V
 
 ## Rings
 
-All ten rings are rare structure-chest loot. The first time a naturally generated structure chest is opened, it has a 5% chance to add one random ring to the chest loot, which is placed into an available slot. Finding one triggers a server-wide announcement, a title for the discoverer, and a burst of particles and sound at the chest. Player-placed chests do not qualify. Keep a ring anywhere in your inventory; duplicate copies do not amplify its effect. Different ring effects can work together. Rings cannot be placed as their base blocks, preventing accidental loss of their identity.
+All ten rings are rare structure-chest loot. The first time a naturally generated structure chest is opened, it has a 5% chance to add one random ring to the chest loot, which is placed into an available slot. Finding one triggers a server-wide announcement, a title for the discoverer, and a burst of particles and sound at the chest. Player-placed chests do not qualify. Keep a ring anywhere in your inventory; duplicate copies do not amplify its effect. Different ring effects can work together. Rings cannot be placed as their base blocks, preventing accidental loss of their identity. Server operators can grant or replace a ring with `/coren give <user> <ring>`; ring names are tab-completable and `soul` is an alias for `soul_reaper`.
 
 ### Utility rings
 
@@ -64,8 +64,10 @@ Dealing or receiving player-vs-player damage applies a 20-second combat tag and 
 
 ### Custom ring textures
 
-The supplied ten ring artworks are bundled in the plugin and copied on first start to `plugins/Coren/Coren-Rings-Resource-Pack.zip`. To display the custom inventory icons, install/host that ZIP as your server resource pack and configure the server resource-pack URL (and SHA-1, if configured) in `server.properties` or your server panel. Its SHA-1 is `547cb081a6d2ad321d5fb3f9c236b78e06e2fae9`. The plugin assigns the corresponding custom item models; clients need the pack to render them. The standalone pack is also available as `Coren-Rings-Resource-Pack.zip` in the repository.
+The supplied ten ring artworks are bundled in the plugin and copied on first start to `plugins/Coren/Coren-Rings-Resource-Pack.zip`. Java clients need that ZIP installed/hosted as the server resource pack, with its URL and SHA-1 (`547cb081a6d2ad321d5fb3f9c236b78e06e2fae9`) configured in `server.properties` or your server panel. The standalone ZIP is also available as `Coren-Rings-Resource-Pack.zip` in the repository.
+
+For Bedrock clients using Geyser-Spigot, Coren also bundles a Bedrock `.mcpack` and Geyser custom-item mappings. On startup, if Geyser-Spigot is installed, Coren copies them to Geyser's `packs/` and `custom_mappings/` folders. Restart the whole server once after Coren first installs these files so Geyser loads the pack and mappings on startup. If Geyser runs standalone or on another machine, manually copy `plugins/Coren/Coren-Rings-Bedrock.mcpack` into its `packs/` folder and `plugins/Coren/Coren-Geyser-Custom-Items.json` into `custom_mappings/`, then restart Geyser. Bedrock clients must accept the Geyser resource pack.
 
 ## Geyser compatibility
 
-Gameplay commands and potion effects use Paper/Bukkit APIs rather than Java-client-only commands or packets. `/nv` uses the standard night-vision effect and is usable by Java and Geyser/Bedrock players. For Bedrock/Geyser clients, night vision uses a finite 20-minute effect duration and is refreshed at most once per minute when under five minutes remain, rather than sending an extremely large duration. Custom ring item models still require a compatible client resource pack setup; Bedrock clients may need the pack configured through Geyser separately.
+Gameplay commands and potion effects use Paper/Bukkit APIs rather than Java-client-only commands or packets. `/nv` uses the standard night-vision effect and is usable by Java and Geyser/Bedrock players. For Bedrock/Geyser clients, night vision uses a finite 20-minute effect duration and is refreshed at most once per minute when under five minutes remain, rather than sending an extremely large duration. Coren installs its Bedrock ring textures and item mappings into Geyser-Spigot when detected; clients must accept the Geyser resource pack.

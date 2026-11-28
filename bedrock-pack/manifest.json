@@ -1,0 +1,29 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Coren Ancient Rings (Geyser/Bedrock)",
+    "description": "Bedrock icons and Geyser custom-item textures for Coren rings",
+    "uuid": "d82e825a-9a3d-5fc2-b742-bc3241c70970",
+    "version": [
+      1,
+      0,
+      0
+    ],
+    "min_engine_version": [
+      1,
+      20,
+      0
+    ]
+  },
+  "modules": [
+    {
+      "type": "resources",
+      "uuid": "9367e59f-9dd8-510c-be2a-1a582a8b9889",
+      "version": [
+        1,
+        0,
+        0
+      ]
+    }
+  ]
+}
