@@ -33,8 +33,8 @@ commands:
     description: Toggle persistent night vision.
     usage: /nv [on|off]
   coren:
-    description: Coren info, updates, and operator ring grants.
-    usage: /coren [reload|update|give <user> <ring>]
+    description: Coren info, ring upgrades, updates, and operator ring grants.
+    usage: /coren [reload|update|upgrade|give <user> <ring>]
 permissions:
   coren.admin:
     description: Allows Coren administration and bypasses combat teleport restrictions.

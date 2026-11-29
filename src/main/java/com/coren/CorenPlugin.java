@@ -102,6 +102,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     private volatile int lastStagedBuild;
     private CorenAutoUpdater autoUpdater;
     private NamespacedKey ringTypeKey;
+    private NamespacedKey ringLevelKey;
     private NamespacedKey wayfinderOwnerKey;
     private NamespacedKey wayfinderNameKey;
     private NamespacedKey wayfinderLocationKey;
@@ -115,6 +116,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     @Override
     public void onEnable() {
         ringTypeKey = new NamespacedKey(this, "ring_type");
+        ringLevelKey = new NamespacedKey(this, "ring_level");
         wayfinderOwnerKey = new NamespacedKey(this, "wayfinder_owner");
         wayfinderNameKey = new NamespacedKey(this, "wayfinder_name");
         wayfinderLocationKey = new NamespacedKey(this, "wayfinder_location");
@@ -228,16 +230,46 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     }
 
     private ItemStack createRing(RingType type) {
+        return createRing(type, 0);
+    }
+
+    private ItemStack createRing(RingType type, int level) {
         ItemStack ring = new ItemStack(type.icon);
         ItemMeta meta = ring.getItemMeta();
         meta.displayName(Component.text(type.displayName, type.color));
-        meta.lore(List.of(Component.text(type.description, NamedTextColor.GRAY),
-                Component.text("Keep it anywhere in your inventory", NamedTextColor.DARK_GRAY)));
+        List<Component> lore = new ArrayList<>();
+        lore.add(Component.text(type.description, NamedTextColor.GRAY));
+        lore.add(Component.text("Keep it anywhere in your inventory", NamedTextColor.DARK_GRAY));
+        lore.add(Component.text("Upgrade: +" + level, level > 0 ? NamedTextColor.LIGHT_PURPLE : NamedTextColor.DARK_GRAY));
+        meta.lore(lore);
         meta.getPersistentDataContainer().set(ringTypeKey, PersistentDataType.STRING, type.id);
+        meta.getPersistentDataContainer().set(ringLevelKey, PersistentDataType.INTEGER, level);
         meta.setCustomModelData(type.customModelData);
         meta.setItemModel(new NamespacedKey("coren", "ring/" + type.id));
         ring.setItemMeta(meta);
         return ring;
+    }
+
+    private RingType ringType(ItemStack stack) {
+        if (stack == null || stack.getType().isAir() || !stack.hasItemMeta()) return null;
+        String id = stack.getItemMeta().getPersistentDataContainer().get(ringTypeKey, PersistentDataType.STRING);
+        if (id == null) return null;
+        for (RingType type : RingType.values()) if (type.id.equals(id)) return type;
+        return null;
+    }
+
+    private int ringLevel(ItemStack stack) {
+        if (stack == null || !stack.hasItemMeta()) return 0;
+        return Math.max(0, stack.getItemMeta().getPersistentDataContainer()
+                .getOrDefault(ringLevelKey, PersistentDataType.INTEGER, 0));
+    }
+
+    private int ringLevel(Player player, RingType type) {
+        int highest = 0;
+        for (ItemStack stack : player.getInventory().getContents()) {
+            if (ringType(stack) == type) highest = Math.max(highest, ringLevel(stack));
+        }
+        return highest;
     }
 
     private boolean hasRing(Player player, RingType type) {
@@ -285,24 +317,29 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         if (player.getGameMode() == org.bukkit.GameMode.CREATIVE) return;
         if (!player.getInventory().getItemInMainHand().getType().name().endsWith("_PICKAXE")) return;
 
+        int treasureLevel = ringLevel(player, RingType.TREASURE);
         if (hasRing(player, RingType.TREASURE) && isOre(material)
-                && ThreadLocalRandom.current().nextDouble() < 0.08) {
+                && ThreadLocalRandom.current().nextDouble() < Math.min(0.18, 0.08 + 0.02 * treasureLevel)) {
             ItemStack bonus = treasureDrop(material);
             Location dropAt = event.getBlock().getLocation().add(0.5, 0.5, 0.5);
             Bukkit.getScheduler().runTask(this, () -> {
                 if (player.isOnline() && dropAt.getWorld() != null) {
                     dropAt.getWorld().dropItemNaturally(dropAt, bonus);
-                    play(player, Sound.ENTITY_ITEM_PICKUP, 0.5f, 1.35f);
+                    dropAt.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, dropAt, 12 + treasureLevel * 3, 0.25, 0.35, 0.25, 0.04);
+                    dropAt.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, dropAt, 8 + treasureLevel, 0.3, 0.35, 0.3, 0.02);
+                    play(player, Sound.ENTITY_ITEM_PICKUP, 0.5f, 1.0f + treasureLevel * 0.08f);
                 }
             });
         }
 
         if (hasRing(player, RingType.SURVEYOR) && isOre(material)) {
+            int surveyLevel = ringLevel(player, RingType.SURVEYOR);
             long now = System.currentTimeMillis();
+            long cooldownSeconds = Math.max(15, 25 - surveyLevel * 2);
             if (surveyCooldowns.getOrDefault(player.getUniqueId(), 0L) <= now) {
-                surveyCooldowns.put(player.getUniqueId(), now + TimeUnit.SECONDS.toMillis(25));
+                surveyCooldowns.put(player.getUniqueId(), now + TimeUnit.SECONDS.toMillis(cooldownSeconds));
                 Bukkit.getScheduler().runTask(this, () -> {
-                    if (player.isOnline()) scanForOres(player);
+                    if (player.isOnline()) scanForOres(player, surveyLevel);
                 });
             }
         }
@@ -328,6 +365,11 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             if (output != null) smelted.add(new ItemStack(output, drop.getAmount()));
         }
         if (smelted.isEmpty()) return;
+        int cinderforgeLevel = ringLevel(player, RingType.CINDERFORGE);
+        if (cinderforgeLevel > 0 && ThreadLocalRandom.current().nextDouble() < 0.05 * cinderforgeLevel) {
+            ItemStack extraIngot = smelted.get(ThreadLocalRandom.current().nextInt(smelted.size()));
+            smelted.add(new ItemStack(extraIngot.getType(), 1));
+        }
         event.setDropItems(false);
         Location location = block.getLocation().clone();
         Bukkit.getScheduler().runTask(this, () -> {
@@ -364,7 +406,8 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             default -> null;
         };
         if (produce == null) return;
-        boolean duplicate = ThreadLocalRandom.current().nextDouble() < 0.30;
+        int greenhandLevel = ringLevel(player, RingType.GREENHAND);
+        boolean duplicate = ThreadLocalRandom.current().nextDouble() < Math.min(0.55, 0.30 + 0.05 * greenhandLevel);
         Bukkit.getScheduler().runTask(this, () -> {
             if (!player.isOnline() || !block.getType().isAir()) return;
             ItemStack emptyHand = new ItemStack(Material.AIR);
@@ -374,8 +417,13 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             if (placeEvent.isCancelled()) return;
             crop.setAge(0);
             block.setBlockData(crop, false);
-            if (duplicate) block.getWorld().dropItemNaturally(block.getLocation().add(0.5, 0.35, 0.5), new ItemStack(produce));
-            play(player, Sound.ITEM_CROP_PLANT, 0.45f, 1.1f);
+            Location cropCenter = block.getLocation().add(0.5, 0.5, 0.5);
+            block.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, cropCenter, 8 + greenhandLevel * 2, 0.25, 0.35, 0.25, 0.02);
+            if (duplicate) {
+                block.getWorld().dropItemNaturally(cropCenter.clone(), new ItemStack(produce));
+                block.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, cropCenter, 10, 0.2, 0.25, 0.2, 0.04);
+            }
+            play(player, Sound.ITEM_CROP_PLANT, 0.45f, 1.1f + greenhandLevel * 0.04f);
         });
     }
 
@@ -417,12 +465,18 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         } catch (NumberFormatException ignored) { return; }
         if (owner != null) { world = owner.getWorld(); x = owner.getLocation().getBlockX(); z = owner.getLocation().getBlockZ(); }
         if (world == null) return;
-        int approxX = Math.round(x / 100.0f) * 100;
-        int approxZ = Math.round(z / 100.0f) * 100;
+        int wayfinderLevel = ringLevel(finder, RingType.WAYFINDER);
+        int precision = Math.max(25, 100 - wayfinderLevel * 15);
+        int approxX = Math.round(x / (float) precision) * precision;
+        int approxZ = Math.round(z / (float) precision) * precision;
         finder.sendMessage(Component.text("Wayfinder traced " + (owner == null ? ownerName : owner.getName())
                 + " to approximately " + approxX + ", " + approxZ + " in " + dimensionName(world) + ".", NamedTextColor.GREEN));
-        if (owner != null && owner.getWorld().equals(finder.getWorld())) finder.setCompassTarget(owner.getLocation());
-        play(finder, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.65f, 1.5f);
+        if (owner != null && owner.getWorld().equals(finder.getWorld())) {
+            finder.setCompassTarget(owner.getLocation());
+            owner.getWorld().spawnParticle(Particle.END_ROD, owner.getLocation().add(0, 1, 0), 12, 0.3, 0.45, 0.3, 0.02);
+        }
+        finder.getWorld().spawnParticle(Particle.END_ROD, finder.getLocation().add(0, 1, 0), 14, 0.35, 0.45, 0.35, 0.03);
+        play(finder, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.65f, 1.25f + wayfinderLevel * 0.08f);
     }
 
 
@@ -444,11 +498,11 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         };
     }
 
-    private void scanForOres(Player player) {
+    private void scanForOres(Player player, int level) {
         World world = player.getWorld();
         Location origin = player.getLocation();
         int ox = origin.getBlockX(), oy = origin.getBlockY(), oz = origin.getBlockZ();
-        int horizontalRadius = 16, verticalRadius = 10;
+        int horizontalRadius = 16 + level * 2, verticalRadius = 10 + level;
         Set<Long> loadedChunks = new HashSet<>();
         for (int cx = (ox - horizontalRadius) >> 4; cx <= (ox + horizontalRadius) >> 4; cx++) {
             for (int cz = (oz - horizontalRadius) >> 4; cz <= (oz + horizontalRadius) >> 4; cz++) {
@@ -470,13 +524,13 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         }
         found.sort(Comparator.comparingDouble(block -> block.getLocation().distanceSquared(origin)));
         player.sendMessage(Component.text("Surveyor's Echo detected nearby ores:", NamedTextColor.AQUA));
-        for (Block ore : found.stream().limit(5).toList()) {
+        for (Block ore : found.stream().limit(5L + level).toList()) {
             Location location = ore.getLocation();
             player.sendMessage(Component.text(ore.getType().name().toLowerCase(Locale.ROOT).replace('_', ' ')
                     + " at " + location.getBlockX() + ", " + location.getBlockY() + ", " + location.getBlockZ(), NamedTextColor.GRAY));
             world.spawnParticle(Particle.END_ROD, location.clone().add(0.5, 0.5, 0.5), 8, 0.25, 0.25, 0.25, 0.01);
         }
-        if (found.isEmpty()) player.sendMessage(Component.text("No ores found within 16 blocks.", NamedTextColor.GRAY));
+        if (found.isEmpty()) player.sendMessage(Component.text("No ores found within " + horizontalRadius + " blocks.", NamedTextColor.GRAY));
         play(player, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.6f, 1.2f);
     }
 
@@ -484,25 +538,30 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     public void onBlastcoreHit(EntityDamageByEntityEvent event) {
         if (!(event.getEntity() instanceof Player target) || !(event.getDamager() instanceof Player attacker)
                 || !hasRing(attacker, RingType.BLASTCORE)) return;
+        int level = ringLevel(attacker, RingType.BLASTCORE);
         UUID uuid = attacker.getUniqueId();
         long now = System.currentTimeMillis();
-        if (blastcoreCooldowns.getOrDefault(uuid, 0L) > now || ThreadLocalRandom.current().nextDouble() >= 0.2) return;
-        blastcoreCooldowns.put(uuid, now + TimeUnit.SECONDS.toMillis(14));
-        blastWave(attacker, target);
+        double chance = Math.min(0.30, 0.20 + 0.02 * level);
+        long cooldown = Math.max(9, 14 - level);
+        if (blastcoreCooldowns.getOrDefault(uuid, 0L) > now || ThreadLocalRandom.current().nextDouble() >= chance) return;
+        blastcoreCooldowns.put(uuid, now + TimeUnit.SECONDS.toMillis(cooldown));
+        blastWave(attacker, target, level);
     }
 
-    private void blastWave(Player attacker, Player target) {
+    private void blastWave(Player attacker, Player target, int level) {
         Location center = target.getLocation().clone();
         World world = target.getWorld();
         world.spawnParticle(Particle.EXPLOSION, center, 1);
-        world.spawnParticle(Particle.FLAME, center, 28, 1.2, 0.6, 1.2, 0.08);
-        world.createExplosion(center, 2.0f, false, true, attacker);
-        world.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 0.8f, 1.25f);
+        world.spawnParticle(Particle.FLAME, center, 28 + level * 5, 1.2, 0.6, 1.2, 0.08);
+        world.spawnParticle(Particle.SMOKE, center, 12 + level * 3, 0.9, 0.45, 0.9, 0.02);
+        world.createExplosion(center, 2.0f + level * 0.15f, false, true, attacker);
+        world.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 0.8f, 1.15f + level * 0.04f);
+        double pushRadius = 5 + level;
         for (Player nearby : world.getPlayers()) {
-            if (nearby.equals(attacker) || nearby.getLocation().distanceSquared(center) > 25) continue;
+            if (nearby.equals(attacker) || nearby.getLocation().distanceSquared(center) > pushRadius * pushRadius) continue;
             org.bukkit.util.Vector away = nearby.getLocation().toVector().subtract(center.toVector());
             if (away.lengthSquared() < 0.1) away = attacker.getLocation().getDirection();
-            nearby.setVelocity(away.normalize().multiply(1.15).setY(0.42));
+            nearby.setVelocity(away.normalize().multiply(1.15 + level * 0.04).setY(0.42 + level * 0.015));
         }
         attacker.sendMessage(Component.text("Blastcore Ring detonated.", NamedTextColor.RED));
     }
@@ -513,23 +572,28 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
                 || !(projectile.getShooter() instanceof Player shooter)
                 || !(event.getHitEntity() instanceof Player)) return;
         if (!hasRing(shooter, RingType.TNT_LAUNCHER)) return;
+        int level = ringLevel(shooter, RingType.TNT_LAUNCHER);
         UUID uuid = shooter.getUniqueId();
         long now = System.currentTimeMillis();
-        if (launcherCooldowns.getOrDefault(uuid, 0L) > now || ThreadLocalRandom.current().nextDouble() >= 0.2) return;
-        launcherCooldowns.put(uuid, now + TimeUnit.SECONDS.toMillis(16));
+        double chance = Math.min(0.30, 0.20 + 0.02 * level);
+        long cooldown = Math.max(11, 16 - level);
+        if (launcherCooldowns.getOrDefault(uuid, 0L) > now || ThreadLocalRandom.current().nextDouble() >= chance) return;
+        launcherCooldowns.put(uuid, now + TimeUnit.SECONDS.toMillis(cooldown));
         Location center = projectile.getLocation().clone();
         World world = projectile.getWorld();
         world.spawnParticle(Particle.EXPLOSION, center, 1);
-        world.spawnParticle(Particle.FLAME, center, 36, 1.3, 0.7, 1.3, 0.1);
-        world.createExplosion(center, 2.5f, false, true, shooter);
-        world.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 0.8f, 0.9f);
+        world.spawnParticle(Particle.FLAME, center, 36 + level * 5, 1.3, 0.7, 1.3, 0.1);
+        world.spawnParticle(Particle.SMOKE, center, 14 + level * 3, 1.0, 0.55, 1.0, 0.02);
+        world.createExplosion(center, 2.5f + level * 0.15f, false, true, shooter);
+        world.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 0.8f, 0.85f + level * 0.05f);
+        double blastRadius = 4.5 + level * 0.4;
         for (Player nearby : world.getPlayers()) {
             double distanceSquared = nearby.getLocation().distanceSquared(center);
-            if (nearby.equals(shooter) || distanceSquared > 20.25) continue;
-            if (nearby != event.getHitEntity()) nearby.damage(4.0, projectile);
+            if (nearby.equals(shooter) || distanceSquared > blastRadius * blastRadius) continue;
+            if (nearby != event.getHitEntity()) nearby.damage(4.0 + level * 0.4, projectile);
             org.bukkit.util.Vector away = nearby.getLocation().toVector().subtract(center.toVector());
             if (away.lengthSquared() < 0.1) away = shooter.getLocation().getDirection();
-            nearby.setVelocity(away.normalize().multiply(0.9).setY(0.32));
+            nearby.setVelocity(away.normalize().multiply(0.9 + level * 0.035).setY(0.32 + level * 0.012));
         }
         shooter.sendMessage(Component.text("TNT Launcher Ring detonated.", NamedTextColor.RED));
     }
@@ -538,15 +602,20 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     public void onSoulReaperHit(EntityDamageByEntityEvent event) {
         if (!(event.getEntity() instanceof Player) || !(event.getDamager() instanceof Player attacker)
                 || !hasRing(attacker, RingType.SOUL_REAPER) || event.getFinalDamage() <= 0) return;
-        if (ThreadLocalRandom.current().nextDouble() >= 0.25) return;
-        double healing = Math.min(8.0, event.getFinalDamage() * 0.5);
+        int level = ringLevel(attacker, RingType.SOUL_REAPER);
+        double chance = Math.min(0.40, 0.25 + 0.03 * level);
+        if (ThreadLocalRandom.current().nextDouble() >= chance) return;
+        double healing = Math.min(8.0 + level, event.getFinalDamage() * (0.5 + 0.05 * level));
         Bukkit.getScheduler().runTask(this, () -> {
             if (!attacker.isOnline() || attacker.isDead()) return;
             double maxHealth = attacker.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue();
+            double recovered = Math.min(healing, maxHealth - attacker.getHealth());
             attacker.setHealth(Math.min(maxHealth, attacker.getHealth() + healing));
-            attacker.getWorld().spawnParticle(Particle.SOUL, attacker.getLocation().add(0, 1, 0), 14, 0.35, 0.45, 0.35, 0.03);
-            play(attacker, Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.6f, 0.7f);
-            attacker.sendMessage(Component.text("Soul Reaper siphoned " + String.format(Locale.ROOT, "%.1f", healing) + " health.", NamedTextColor.DARK_PURPLE));
+            Location heart = attacker.getLocation().clone().add(0, 1, 0);
+            attacker.getWorld().spawnParticle(Particle.SOUL, heart, 18 + level * 4, 0.4, 0.5, 0.4, 0.04);
+            attacker.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, heart, 8 + level * 2, 0.25, 0.35, 0.25, 0.06);
+            play(attacker, Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.65f, 0.65f + level * 0.07f);
+            attacker.sendMessage(Component.text("Soul Reaper siphoned " + String.format(Locale.ROOT, "%.1f", recovered) + " health.", NamedTextColor.DARK_PURPLE));
         });
     }
 
@@ -554,14 +623,20 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     public void onRiftHit(EntityDamageByEntityEvent event) {
         if (!(event.getEntity() instanceof Player target) || !(event.getDamager() instanceof Player attacker)
                 || !hasRing(attacker, RingType.RIFT)) return;
+        int level = ringLevel(attacker, RingType.RIFT);
         UUID uuid = attacker.getUniqueId();
         long now = System.currentTimeMillis();
-        if (riftCooldowns.getOrDefault(uuid, 0L) > now || ThreadLocalRandom.current().nextDouble() >= 0.15) return;
-        riftCooldowns.put(uuid, now + TimeUnit.SECONDS.toMillis(18));
-        event.setDamage(event.getDamage() + 3.0);
-        target.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS, 40, 1, true, true, true));
-        target.getWorld().spawnParticle(Particle.PORTAL, target.getLocation().clone().add(0, 1, 0), 28, 0.45, 0.7, 0.45, 0.12);
-        target.getWorld().playSound(target.getLocation(), Sound.ENTITY_ENDERMAN_HURT, 0.7f, 0.65f);
+        double chance = Math.min(0.25, 0.15 + 0.02 * level);
+        long cooldown = Math.max(8, 18 - level * 2);
+        if (riftCooldowns.getOrDefault(uuid, 0L) > now || ThreadLocalRandom.current().nextDouble() >= chance) return;
+        riftCooldowns.put(uuid, now + TimeUnit.SECONDS.toMillis(cooldown));
+        event.setDamage(event.getDamage() + 3.0 + 0.4 * level);
+        target.addPotionEffect(new org.bukkit.potion.PotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS,
+                40 + level * 10, 1, true, true, true));
+        Location rift = target.getLocation().clone().add(0, 1, 0);
+        target.getWorld().spawnParticle(Particle.PORTAL, rift, 28 + level * 6, 0.45, 0.7, 0.45, 0.12);
+        target.getWorld().spawnParticle(Particle.CRIT, rift, 8 + level * 3, 0.3, 0.45, 0.3, 0.12);
+        target.getWorld().playSound(target.getLocation(), Sound.ENTITY_ENDERMAN_HURT, 0.7f, 0.65f + level * 0.05f);
         attacker.sendMessage(Component.text("Rift Rend: the hit tore through space for bonus damage.", NamedTextColor.LIGHT_PURPLE));
     }
 
@@ -569,33 +644,38 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     public void onGravitonHit(EntityDamageByEntityEvent event) {
         if (!(event.getEntity() instanceof Player target) || !(event.getDamager() instanceof Player attacker)) return;
         if (!hasRing(attacker, RingType.GRAVITON)) return;
+        int level = ringLevel(attacker, RingType.GRAVITON);
         UUID uuid = attacker.getUniqueId();
         long now = System.currentTimeMillis();
-        if (gravitonCooldowns.getOrDefault(uuid, 0L) > now || ThreadLocalRandom.current().nextDouble() >= 0.25) return;
-        gravitonCooldowns.put(uuid, now + TimeUnit.SECONDS.toMillis(12));
-        createGravityWell(attacker, target);
+        double chance = Math.min(0.35, 0.25 + 0.02 * level);
+        long cooldown = Math.max(7, 12 - level);
+        if (gravitonCooldowns.getOrDefault(uuid, 0L) > now || ThreadLocalRandom.current().nextDouble() >= chance) return;
+        gravitonCooldowns.put(uuid, now + TimeUnit.SECONDS.toMillis(cooldown));
+        createGravityWell(attacker, target, level);
     }
 
-    private void createGravityWell(Player attacker, Player target) {
+    private void createGravityWell(Player attacker, Player target, int level) {
         World world = attacker.getWorld();
         Location centerLocation = attacker.getLocation().clone();
+        double radius = 8 + level;
+        int pulseCount = 8 + level;
         List<Player> affected = world.getPlayers().stream()
                 .filter(player -> !player.equals(attacker))
-                .filter(player -> player.getLocation().distanceSquared(centerLocation) <= 64)
+                .filter(player -> player.getLocation().distanceSquared(centerLocation) <= radius * radius)
                 .toList();
         attacker.sendMessage(Component.text("Graviton Ring triggered.", NamedTextColor.DARK_PURPLE));
-        play(target, Sound.BLOCK_BEACON_POWER_SELECT, 0.65f, 0.7f);
+        play(target, Sound.BLOCK_BEACON_POWER_SELECT, 0.65f, 0.7f + level * 0.06f);
         BukkitTask[] task = new BukkitTask[1];
         task[0] = Bukkit.getScheduler().runTaskTimer(this, new Runnable() {
             private int pulses = 0;
             @Override public void run() {
-                if (pulses++ >= 8) { task[0].cancel(); return; }
-                world.spawnParticle(Particle.PORTAL, centerLocation, 28, 0.7, 0.8, 0.7, 0.12);
+                if (pulses++ >= pulseCount) { task[0].cancel(); return; }
+                world.spawnParticle(Particle.PORTAL, centerLocation, 28 + level * 5, 0.7, 0.8, 0.7, 0.12);
                 for (Player player : affected) {
-                    if (!player.isOnline() || player.getWorld() != world || player.getLocation().distanceSquared(centerLocation) > 100) continue;
+                    if (!player.isOnline() || player.getWorld() != world || player.getLocation().distanceSquared(centerLocation) > radius * radius) continue;
                     org.bukkit.util.Vector pull = centerLocation.toVector().subtract(player.getLocation().toVector());
                     if (pull.lengthSquared() < 0.25) continue;
-                    player.setVelocity(pull.normalize().multiply(0.38).setY(0.12));
+                    player.setVelocity(pull.normalize().multiply(0.38 + level * 0.03).setY(0.12 + level * 0.015));
                 }
             }
         }, 0L, 3L);
@@ -714,6 +794,56 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         return true;
     }
 
+    private void upgradeRingCommand(CommandSender sender, String[] args) {
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage("Only players can upgrade rings.");
+            return;
+        }
+        if (args.length != 1) {
+            player.sendMessage(Component.text("Hold a ring and use /coren upgrade.", NamedTextColor.RED));
+            return;
+        }
+        ItemStack held = player.getInventory().getItemInMainHand();
+        RingType type = ringType(held);
+        if (type == null) {
+            player.sendMessage(Component.text("Hold the ring you want to upgrade in your main hand.", NamedTextColor.RED));
+            return;
+        }
+        int currentLevel = ringLevel(held);
+        if (currentLevel >= 5) {
+            player.sendMessage(Component.text(type.displayName + " is already +5.", NamedTextColor.LIGHT_PURPLE));
+            return;
+        }
+        int nextLevel = currentLevel + 1;
+        int levelCost = nextLevel * 5;
+        int diamondCost = nextLevel * 2;
+        int diamonds = 0;
+        for (ItemStack item : player.getInventory().getStorageContents()) {
+            if (item != null && item.getType() == Material.DIAMOND) diamonds += item.getAmount();
+        }
+        if (player.getLevel() < levelCost || diamonds < diamondCost) {
+            player.sendMessage(Component.text("Upgrade to +" + nextLevel + " costs " + levelCost
+                    + " XP levels and " + diamondCost + " diamonds.", NamedTextColor.RED));
+            return;
+        }
+        player.setLevel(player.getLevel() - levelCost);
+        player.getInventory().removeItem(new ItemStack(Material.DIAMOND, diamondCost));
+        if (held.getAmount() > 1) {
+            ItemStack remaining = held.clone();
+            remaining.setAmount(held.getAmount() - 1);
+            player.getInventory().setItemInMainHand(remaining);
+            Map<Integer, ItemStack> overflow = player.getInventory().addItem(createRing(type, nextLevel));
+            overflow.values().forEach(item -> player.getWorld().dropItemNaturally(player.getLocation(), item));
+        } else {
+            player.getInventory().setItemInMainHand(createRing(type, nextLevel));
+        }
+        Location center = player.getLocation().clone().add(0, 1, 0);
+        player.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, center, 24, 0.45, 0.55, 0.45, 0.08);
+        player.getWorld().spawnParticle(Particle.ENCHANT, center, 35, 0.55, 0.65, 0.55, 0.8);
+        play(player, Sound.ENTITY_PLAYER_LEVELUP, 0.8f, 1.25f);
+        player.sendMessage(Component.text(type.displayName + " upgraded to +" + nextLevel + "!", NamedTextColor.LIGHT_PURPLE));
+    }
+
     private void giveRingCommand(CommandSender sender, String[] args) {
         if (!sender.isOp()) {
             sender.sendMessage(Component.text("Only server operators can give rings.", NamedTextColor.RED));
@@ -760,6 +890,10 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     }
 
     private boolean corenCommand(CommandSender sender, String[] args) {
+        if (args.length > 0 && args[0].equalsIgnoreCase("upgrade")) {
+            upgradeRingCommand(sender, args);
+            return true;
+        }
         if (args.length > 0 && args[0].equalsIgnoreCase("give")) {
             giveRingCommand(sender, args);
             return true;
@@ -788,6 +922,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             return true;
         }
         sender.sendMessage(Component.text("Coren: homes, teleport requests, combat protection, always-on veinminer/tree chopper, and ten rings.", NamedTextColor.AQUA));
+        sender.sendMessage(Component.text("Use /coren upgrade while holding a ring to raise it to +5.", NamedTextColor.LIGHT_PURPLE));
         sender.sendMessage(Component.text("Admins: /coren reload, /coren update, /coren give <user> <ring> (OP only)", NamedTextColor.GRAY));
         if (sender instanceof Player player) {
             long left = combatRemaining(player.getUniqueId());
@@ -1429,6 +1564,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         if (name.equals("coren")) {
             String prefix = args.length == 0 ? "" : args[args.length - 1].toLowerCase(Locale.ROOT);
             if (args.length == 1) {
+                choices.add("upgrade");
                 if (sender.hasPermission("coren.admin")) choices.addAll(List.of("reload", "update"));
                 if (sender.isOp()) choices.add("give");
                 return choices.stream().filter(value -> value.startsWith(prefix)).sorted().toList();
