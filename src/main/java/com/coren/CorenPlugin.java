@@ -42,7 +42,6 @@ import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.PrepareItemCraftEvent;
 import org.bukkit.event.player.AsyncPlayerChatEvent;
-import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
@@ -416,22 +415,6 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             }
             return;
         }
-    }
-
-    @EventHandler(ignoreCancelled = true)
-    public void onRingItemUse(PlayerInteractEvent event) {
-        boolean rightClick = event.getAction() == org.bukkit.event.block.Action.RIGHT_CLICK_AIR
-                || event.getAction() == org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK;
-        if (!rightClick || ringType(event.getItem()) == null) return;
-        Material heldType = event.getItem().getType();
-        boolean pearlUse = heldType == Material.ENDER_PEARL;
-        boolean fireChargeUse = heldType == Material.FIRE_CHARGE && event.getClickedBlock() != null;
-        boolean composterUse = event.getClickedBlock() != null
-                && event.getClickedBlock().getType() == Material.COMPOSTER;
-        if (!pearlUse && !fireChargeUse && !composterUse) return;
-        event.setUseItemInHand(org.bukkit.event.Event.Result.DENY);
-        if (composterUse) event.setUseInteractedBlock(org.bukkit.event.Event.Result.DENY);
-        event.getPlayer().sendMessage(Component.text("Rings cannot be consumed or activated as their base items.", NamedTextColor.GOLD));
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -1705,25 +1688,25 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     }
 
     private enum RingType {
-        SURVEYOR("surveyor", 26001, "Surveyor's Echo Ring", Material.ECHO_SHARD, NamedTextColor.AQUA,
+        SURVEYOR("surveyor", 26001, "Surveyor's Echo Ring", Material.NETHER_STAR, NamedTextColor.AQUA,
                 "Mining ore reveals nearby ore locations."),
-        TREASURE("treasure", 26002, "Treasure Ring", Material.GOLD_NUGGET, NamedTextColor.GOLD,
+        TREASURE("treasure", 26002, "Treasure Ring", Material.NETHER_STAR, NamedTextColor.GOLD,
                 "Ores have a chance to drop rare bonus loot."),
-        GRAVITON("graviton", 26003, "Graviton Ring", Material.HEART_OF_THE_SEA, NamedTextColor.DARK_PURPLE,
+        GRAVITON("graviton", 26003, "Graviton Ring", Material.NETHER_STAR, NamedTextColor.DARK_PURPLE,
                 "Melee hits can trigger an area gravity well."),
-        WAYFINDER("wayfinder", 26004, "Wayfinder Ring", Material.COMPASS, NamedTextColor.GREEN,
+        WAYFINDER("wayfinder", 26004, "Wayfinder Ring", Material.NETHER_STAR, NamedTextColor.GREEN,
                 "Touch a dropped item from another player to trace their approximate location."),
-        CINDERFORGE("cinderforge", 26005, "Cinderforge Ring", Material.FURNACE, NamedTextColor.GOLD,
+        CINDERFORGE("cinderforge", 26005, "Cinderforge Ring", Material.NETHER_STAR, NamedTextColor.GOLD,
                 "Automatically smelts iron, gold, and copper ore drops."),
-        GREENHAND("greenhand", 26006, "Greenhand Ring", Material.WHEAT_SEEDS, NamedTextColor.GREEN,
+        GREENHAND("greenhand", 26006, "Greenhand Ring", Material.NETHER_STAR, NamedTextColor.GREEN,
                 "Replants mature crops for free; harvests can duplicate produce."),
-        BLASTCORE("blastcore", 26007, "Blastcore Ring", Material.FIRE_CHARGE, NamedTextColor.RED,
+        BLASTCORE("blastcore", 26007, "Blastcore Ring", Material.NETHER_STAR, NamedTextColor.RED,
                 "Melee hits can trigger a destructive blast wave."),
-        TNT_LAUNCHER("tnt_launcher", 26008, "TNT Launcher Ring", Material.TNT, NamedTextColor.DARK_RED,
+        TNT_LAUNCHER("tnt_launcher", 26008, "TNT Launcher Ring", Material.NETHER_STAR, NamedTextColor.DARK_RED,
                 "Arrow hits can trigger a terrain-breaking explosion."),
-        SOUL_REAPER("soul_reaper", 26009, "Soul Reaper Ring", Material.SOUL_SAND, NamedTextColor.DARK_PURPLE,
+        SOUL_REAPER("soul_reaper", 26009, "Soul Reaper Ring", Material.NETHER_STAR, NamedTextColor.DARK_PURPLE,
                 "Melee hits have a chance to steal health from your target."),
-        RIFT("rift", 26010, "Rift Ring", Material.ENDER_PEARL, NamedTextColor.LIGHT_PURPLE,
+        RIFT("rift", 26010, "Rift Ring", Material.NETHER_STAR, NamedTextColor.LIGHT_PURPLE,
                 "Melee hits can rend a target with bonus damage and a brief slow.");
 
         private final String id;

@@ -1,34 +1,16 @@
 {
   "format_version": 1,
   "items": {
-    "minecraft:echo_shard": [
-      { "name": "coren_surveyor_ring", "display_name": "Surveyor's Echo Ring", "icon": "coren_surveyor_ring", "custom_model_data": 26001 }
-    ],
-    "minecraft:gold_nugget": [
-      { "name": "coren_treasure_ring", "display_name": "Treasure Ring", "icon": "coren_treasure_ring", "custom_model_data": 26002 }
-    ],
-    "minecraft:heart_of_the_sea": [
-      { "name": "coren_graviton_ring", "display_name": "Graviton Ring", "icon": "coren_graviton_ring", "custom_model_data": 26003 }
-    ],
-    "minecraft:compass": [
-      { "name": "coren_wayfinder_ring", "display_name": "Wayfinder Ring", "icon": "coren_wayfinder_ring", "custom_model_data": 26004 }
-    ],
-    "minecraft:furnace": [
-      { "name": "coren_cinderforge_ring", "display_name": "Cinderforge Ring", "icon": "coren_cinderforge_ring", "custom_model_data": 26005 }
-    ],
-    "minecraft:wheat_seeds": [
-      { "name": "coren_greenhand_ring", "display_name": "Greenhand Ring", "icon": "coren_greenhand_ring", "custom_model_data": 26006 }
-    ],
-    "minecraft:fire_charge": [
-      { "name": "coren_blastcore_ring", "display_name": "Blastcore Ring", "icon": "coren_blastcore_ring", "custom_model_data": 26007 }
-    ],
-    "minecraft:tnt": [
-      { "name": "coren_tnt_launcher_ring", "display_name": "TNT Launcher Ring", "icon": "coren_tnt_launcher_ring", "custom_model_data": 26008 }
-    ],
-    "minecraft:soul_sand": [
-      { "name": "coren_soul_reaper_ring", "display_name": "Soul Reaper Ring", "icon": "coren_soul_reaper_ring", "custom_model_data": 26009 }
-    ],
-    "minecraft:ender_pearl": [
+    "minecraft:nether_star": [
+      { "name": "coren_surveyor_ring", "display_name": "Surveyor's Echo Ring", "icon": "coren_surveyor_ring", "custom_model_data": 26001 },
+      { "name": "coren_treasure_ring", "display_name": "Treasure Ring", "icon": "coren_treasure_ring", "custom_model_data": 26002 },
+      { "name": "coren_graviton_ring", "display_name": "Graviton Ring", "icon": "coren_graviton_ring", "custom_model_data": 26003 },
+      { "name": "coren_wayfinder_ring", "display_name": "Wayfinder Ring", "icon": "coren_wayfinder_ring", "custom_model_data": 26004 },
+      { "name": "coren_cinderforge_ring", "display_name": "Cinderforge Ring", "icon": "coren_cinderforge_ring", "custom_model_data": 26005 },
+      { "name": "coren_greenhand_ring", "display_name": "Greenhand Ring", "icon": "coren_greenhand_ring", "custom_model_data": 26006 },
+      { "name": "coren_blastcore_ring", "display_name": "Blastcore Ring", "icon": "coren_blastcore_ring", "custom_model_data": 26007 },
+      { "name": "coren_tnt_launcher_ring", "display_name": "TNT Launcher Ring", "icon": "coren_tnt_launcher_ring", "custom_model_data": 26008 },
+      { "name": "coren_soul_reaper_ring", "display_name": "Soul Reaper Ring", "icon": "coren_soul_reaper_ring", "custom_model_data": 26009 },
       { "name": "coren_rift_ring", "display_name": "Rift Ring", "icon": "coren_rift_ring", "custom_model_data": 26010 }
     ]
   }
