@@ -33,6 +33,8 @@ Coren checks the latest public GitHub release on startup and every 12 hours. Whe
 | `/coren` | Show plugin and combat-tag status. |
 | `/coren reload` | Reload persisted homes (requires `coren.admin`). |
 | `/coren update` | Manually check GitHub for a newer Coren release and stage it (requires `coren.admin`). |
+| `/coren upgrade` | Upgrade the ring in your main hand by one level, to a maximum of +5. |
+| `/coren give <user> <ring>` | Give an online player a ring (server OPs only; ring name is tab-completable). |
 
 ## Always-on mining
 
@@ -44,19 +46,19 @@ All ten rings are rare structure-chest loot. The first time a naturally generate
 
 ### Utility rings
 
-- **Surveyor's Echo Ring:** Mining ore with a pickaxe scans loaded terrain within 16 blocks horizontally and 10 vertically, then lists up to five ore locations. 25-second cooldown.
-- **Treasure Ring:** Mining ore with a pickaxe has an 8% chance to drop an ore-themed bonus reward, with rare high-value drops. Inspired by Sword4000's Treasure Pickaxe. Uses existing ores; it does not add world-generation ores.
-- **Wayfinder Ring:** Touching a player-dropped item from another carrier reports that carrier’s approximate location (rounded to 100-block coordinates); if they are online in your dimension, your compass points toward them.
-- **Cinderforge Ring:** Automatically smelts raw iron, gold, and copper drops from ore. Silk Touch is left unchanged.
-- **Greenhand Ring:** Mature wheat, carrots, potatoes, beetroot, nether wart, and cocoa replant for free when block placement is allowed. Each harvest has a 30% chance to duplicate one produce item; seeds are never required.
+- **Surveyor's Echo Ring:** Mining ore with a pickaxe scans loaded terrain within 16 blocks horizontally and 10 vertically, then lists up to five ore locations. At +5 it scans 26 blocks horizontally and 15 vertically, lists up to ten locations, and has a 15-second cooldown.
+- **Treasure Ring:** Mining ore with a pickaxe has an 8% chance to drop an ore-themed bonus reward, with rare high-value drops; this rises to 18% at +5. Inspired by Sword4000's Treasure Pickaxe. Uses existing ores; it does not add world-generation ores.
+- **Wayfinder Ring:** Picking up another player's dropped item reports their approximate location (rounded to 100-block coordinates); if they are online in your dimension, your compass points toward them. Each level improves offline coordinate precision, down to 25-block coordinates at +5.
+- **Cinderforge Ring:** Automatically smelts raw iron, gold, and copper drops from ore. Silk Touch is left unchanged. Each level adds a 5% chance for one bonus ingot (25% at +5).
+- **Greenhand Ring:** Mature wheat, carrots, potatoes, beetroot, nether wart, and cocoa replant for free when block placement is allowed. Each harvest has a 30% chance to duplicate one produce item, rising to 55% at +5; seeds are never required.
 
 ### Combat rings
 
-- **Graviton Ring:** A melee hit has a 25% chance to pull nearby players toward you for a short gravity well. 12-second cooldown.
-- **Blastcore Ring:** A melee hit has a 20% chance to trigger a destructive explosion and blast wave. 14-second cooldown.
-- **TNT Launcher Ring:** An arrow hit has a 20% chance to trigger a terrain-breaking area explosion that damages and knocks back nearby players. 16-second cooldown.
-- **Soul Reaper Ring:** Melee hits have a 25% chance to steal half the final hit damage as health, capped at four hearts per proc.
-- **Rift Ring:** A melee hit has a 15% chance to rend a player for three bonus damage and apply a brief heavy slow. 18-second cooldown.
+- **Graviton Ring:** A melee hit has a 25% chance to pull nearby players toward you for a short gravity well (35% chance, longer reach, and 7-second cooldown at +5).
+- **Blastcore Ring:** A melee hit has a 20% chance to trigger a destructive explosion and blast wave (30% chance and 9-second cooldown at +5).
+- **TNT Launcher Ring:** An arrow hit has a 20% chance to trigger a terrain-breaking area explosion that damages and knocks back nearby players (30% chance and 11-second cooldown at +5).
+- **Soul Reaper Ring:** Melee hits have a 25% chance to steal half the final hit damage as health, capped at four hearts per proc. At +5, the chance is 40%, healing is stronger, and the per-proc cap is 6.5 hearts.
+- **Rift Ring:** A melee hit has a 15% chance to rend a player for three bonus damage and apply a brief heavy slow. At +5 the chance is 25%, bonus damage is five, and the slow lasts 4.5 seconds; cooldown is 8 seconds.
 
 Click a claimed bed to manage it: teleport, rename (type the new name in chat), or open a delete confirmation. TPA requests do not open a menu automatically: use `/tpaccept` to open one. Requests expire after 30 seconds. The request menu shows the sender's head, name, dimension, and accept/deny buttons. Accepted requests use the five-second warmup.
 
@@ -66,7 +68,7 @@ Dealing or receiving player-vs-player damage applies a 20-second combat tag and 
 
 The supplied ten ring artworks are bundled in the plugin and copied on first start to `plugins/Coren/Coren-Rings-Resource-Pack.zip`. Java clients need that ZIP installed/hosted as the server resource pack, with its URL and SHA-1 (`547cb081a6d2ad321d5fb3f9c236b78e06e2fae9`) configured in `server.properties` or your server panel. The standalone ZIP is also available as `Coren-Rings-Resource-Pack.zip` in the repository.
 
-For Bedrock clients using Geyser-Spigot, Coren also bundles a Bedrock `.mcpack` and Geyser custom-item mappings. On startup, if Geyser-Spigot is installed, Coren copies them to Geyser's `packs/` and `custom_mappings/` folders. Restart the whole server once after Coren first installs these files so Geyser loads the pack and mappings on startup. If Geyser runs standalone or on another machine, manually copy `plugins/Coren/Coren-Rings-Bedrock.mcpack` into its `packs/` folder and `plugins/Coren/Coren-Geyser-Custom-Items.json` into `custom_mappings/`, then restart Geyser. Bedrock clients must accept the Geyser resource pack.
+For Bedrock clients using Geyser-Spigot, Coren also bundles a Bedrock `.mcpack` and Geyser custom-item mappings. On startup, if Geyser-Spigot is installed, Coren copies them into Geyser's `packs/` and `custom_mappings/` folders before Geyser loads when plugin load order permits. Check the Coren startup log: if it says the pack was installed before Geyser startup, no extra restart is needed; if it warns that Geyser had already started, restart the server once. If Geyser runs standalone or on another machine, manually copy `plugins/Coren/Coren-Rings-Bedrock.mcpack` into its `packs/` folder and `plugins/Coren/Coren-Geyser-Custom-Items.json` into `custom_mappings/`, then restart Geyser. Bedrock clients must accept the Geyser resource pack.
 
 ## Geyser compatibility
 

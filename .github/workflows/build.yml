@@ -25,6 +25,8 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
+      - name: Verify Java and Bedrock ring assets
+        run: python3 scripts/verify_ring_assets.py
       - name: Resolve latest published Paper 26.2 API
         id: paper-api
         shell: bash
@@ -69,4 +71,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="coren-build-${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" target/Coren.jar src/main/resources/Coren-Rings-Resource-Pack.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Coren build ${GITHUB_RUN_NUMBER}" --notes "Automated Coren Paper plugin build. The jar is compiled against the latest published Paper 26.2 API. The matching custom ring resource pack is included as a separate download and is also bundled inside the plugin JAR."
+          gh release create "$tag" target/Coren.jar src/main/resources/Coren-Rings-Resource-Pack.zip src/main/resources/Coren-Rings-Bedrock.mcpack src/main/resources/Coren-Geyser-Custom-Items.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Coren build ${GITHUB_RUN_NUMBER}" --notes "Automated Coren Paper plugin build. The jar is compiled against the latest published Paper 26.2 API. Java and Bedrock ring resource packs and Geyser custom-item mappings are included as separate downloads and bundled inside the plugin JAR."

@@ -101,6 +101,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     private BukkitTask updateCheckTask;
     private volatile int lastStagedBuild;
     private CorenAutoUpdater autoUpdater;
+    private boolean geyserPackInstalledBeforeEnable;
     private NamespacedKey ringTypeKey;
     private NamespacedKey ringLevelKey;
     private NamespacedKey wayfinderOwnerKey;
@@ -114,22 +115,30 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     private final Map<UUID, Integer> soulCharges = new HashMap<>();
 
     @Override
+    public void onLoad() {
+        ensureBundledRingResources();
+        geyserPackInstalledBeforeEnable = installGeyserPack(false);
+    }
+
+    private void ensureBundledRingResources() {
+        if (!getDataFolder().exists() && !getDataFolder().mkdirs()) {
+            getLogger().warning("Could not create Coren data folder for ring resource packs.");
+            return;
+        }
+        for (String resource : List.of("Coren-Rings-Resource-Pack.zip", "Coren-Rings-Bedrock.mcpack", "Coren-Geyser-Custom-Items.json")) {
+            if (!new File(getDataFolder(), resource).exists()) saveResource(resource, false);
+        }
+    }
+
+    @Override
     public void onEnable() {
         ringTypeKey = new NamespacedKey(this, "ring_type");
         ringLevelKey = new NamespacedKey(this, "ring_level");
         wayfinderOwnerKey = new NamespacedKey(this, "wayfinder_owner");
         wayfinderNameKey = new NamespacedKey(this, "wayfinder_name");
         wayfinderLocationKey = new NamespacedKey(this, "wayfinder_location");
-        if (!getDataFolder().exists()) getDataFolder().mkdirs();
-        File ringPack = new File(getDataFolder(), "Coren-Rings-Resource-Pack.zip");
-        if (!ringPack.exists()) saveResource("Coren-Rings-Resource-Pack.zip", false);
-        if (!new File(getDataFolder(), "Coren-Rings-Bedrock.mcpack").exists()) {
-            saveResource("Coren-Rings-Bedrock.mcpack", false);
-        }
-        if (!new File(getDataFolder(), "Coren-Geyser-Custom-Items.json").exists()) {
-            saveResource("Coren-Geyser-Custom-Items.json", false);
-        }
-        installGeyserPack();
+        ensureBundledRingResources();
+        if (!geyserPackInstalledBeforeEnable) installGeyserPack(true);
         homesFile = new File(getDataFolder(), "homes.yml");
         loadHomes();
         if (!getConfig().contains("updates.auto-download")) {
@@ -173,10 +182,10 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         saveHomes();
     }
 
-    private void installGeyserPack() {
+    private boolean installGeyserPack(boolean late) {
         Plugin geyser = getServer().getPluginManager().getPlugin("Geyser-Spigot");
         if (geyser == null) geyser = getServer().getPluginManager().getPlugin("Geyser");
-        if (geyser == null || !geyser.isEnabled()) return;
+        if (geyser == null || (late && !geyser.isEnabled())) return false;
         try {
             Path geyserFolder = geyser.getDataFolder().toPath();
             Path packsFolder = geyserFolder.resolve("packs");
@@ -187,9 +196,15 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
                     packsFolder.resolve("Coren-Rings-Bedrock.mcpack"), StandardCopyOption.REPLACE_EXISTING);
             Files.copy(new File(getDataFolder(), "Coren-Geyser-Custom-Items.json").toPath(),
                     mappingsFolder.resolve("coren-rings.json"), StandardCopyOption.REPLACE_EXISTING);
-            getLogger().info("Installed the Coren Bedrock ring pack and Geyser item mappings. Restart the server once to load them in Geyser.");
+            if (late) {
+                getLogger().warning("Installed the Coren Bedrock ring pack after Geyser started; restart the server once to load it.");
+            } else {
+                getLogger().info("Installed the Coren Bedrock ring pack before Geyser startup.");
+            }
+            return !late;
         } catch (IOException exception) {
             getLogger().warning("Could not install the Coren Bedrock pack into Geyser: " + exception.getMessage());
+            return false;
         }
     }
 
