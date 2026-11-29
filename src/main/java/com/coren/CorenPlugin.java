@@ -33,18 +33,19 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityResurrectEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
-import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.inventory.CraftItemEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.inventory.PrepareItemCraftEvent;
 import org.bukkit.event.player.AsyncPlayerChatEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
-import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.event.world.LootGenerateEvent;
 import org.bukkit.enchantments.Enchantment;
@@ -112,7 +113,6 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     private final Map<UUID, Long> blastcoreCooldowns = new HashMap<>();
     private final Map<UUID, Long> launcherCooldowns = new HashMap<>();
     private final Map<UUID, Long> riftCooldowns = new HashMap<>();
-    private final Map<UUID, Integer> soulCharges = new HashMap<>();
 
     @Override
     public void onLoad() {
@@ -249,6 +249,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     }
 
     private ItemStack createRing(RingType type, int level) {
+        level = Math.max(0, Math.min(5, level));
         ItemStack ring = new ItemStack(type.icon);
         ItemMeta meta = ring.getItemMeta();
         meta.displayName(Component.text(type.displayName, type.color));
@@ -275,8 +276,9 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
 
     private int ringLevel(ItemStack stack) {
         if (stack == null || !stack.hasItemMeta()) return 0;
-        return Math.max(0, stack.getItemMeta().getPersistentDataContainer()
-                .getOrDefault(ringLevelKey, PersistentDataType.INTEGER, 0));
+        int level = stack.getItemMeta().getPersistentDataContainer()
+                .getOrDefault(ringLevelKey, PersistentDataType.INTEGER, 0);
+        return Math.max(0, Math.min(5, level));
     }
 
     private int ringLevel(Player player, RingType type) {
@@ -393,6 +395,43 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             location.getWorld().spawnParticle(Particle.FLAME, location.clone().add(0.5, 0.5, 0.5), 8, 0.2, 0.2, 0.2, 0.01);
             play(player, Sound.BLOCK_FURNACE_FIRE_CRACKLE, 0.45f, 1.4f);
         });
+    }
+
+    @EventHandler
+    public void onPrepareRingCraft(PrepareItemCraftEvent event) {
+        for (ItemStack ingredient : event.getInventory().getMatrix()) {
+            if (ringType(ingredient) == null) continue;
+            event.getInventory().setResult(new ItemStack(Material.AIR));
+            return;
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onRingCraft(CraftItemEvent event) {
+        for (ItemStack ingredient : event.getInventory().getContents()) {
+            if (ringType(ingredient) == null) continue;
+            event.setCancelled(true);
+            if (event.getWhoClicked() instanceof Player player) {
+                player.sendMessage(Component.text("Rings cannot be used as crafting ingredients.", NamedTextColor.GOLD));
+            }
+            return;
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onRingItemUse(PlayerInteractEvent event) {
+        boolean rightClick = event.getAction() == org.bukkit.event.block.Action.RIGHT_CLICK_AIR
+                || event.getAction() == org.bukkit.event.block.Action.RIGHT_CLICK_BLOCK;
+        if (!rightClick || ringType(event.getItem()) == null) return;
+        Material heldType = event.getItem().getType();
+        boolean pearlUse = heldType == Material.ENDER_PEARL;
+        boolean fireChargeUse = heldType == Material.FIRE_CHARGE && event.getClickedBlock() != null;
+        boolean composterUse = event.getClickedBlock() != null
+                && event.getClickedBlock().getType() == Material.COMPOSTER;
+        if (!pearlUse && !fireChargeUse && !composterUse) return;
+        event.setUseItemInHand(org.bukkit.event.Event.Result.DENY);
+        if (composterUse) event.setUseInteractedBlock(org.bukkit.event.Event.Result.DENY);
+        event.getPlayer().sendMessage(Component.text("Rings cannot be consumed or activated as their base items.", NamedTextColor.GOLD));
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -617,15 +656,19 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     public void onSoulReaperHit(EntityDamageByEntityEvent event) {
         if (!(event.getEntity() instanceof Player) || !(event.getDamager() instanceof Player attacker)
                 || !hasRing(attacker, RingType.SOUL_REAPER) || event.getFinalDamage() <= 0) return;
+        double maxHealth = attacker.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue();
+        if (attacker.getHealth() >= maxHealth) return;
         int level = ringLevel(attacker, RingType.SOUL_REAPER);
         double chance = Math.min(0.40, 0.25 + 0.03 * level);
         if (ThreadLocalRandom.current().nextDouble() >= chance) return;
         double healing = Math.min(8.0 + level, event.getFinalDamage() * (0.5 + 0.05 * level));
         Bukkit.getScheduler().runTask(this, () -> {
             if (!attacker.isOnline() || attacker.isDead()) return;
-            double maxHealth = attacker.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue();
-            double recovered = Math.min(healing, maxHealth - attacker.getHealth());
-            attacker.setHealth(Math.min(maxHealth, attacker.getHealth() + healing));
+            double currentMaxHealth = attacker.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH).getValue();
+            double currentHealth = attacker.getHealth();
+            double recovered = Math.min(healing, Math.max(0, currentMaxHealth - currentHealth));
+            if (recovered <= 0) return;
+            attacker.setHealth(currentHealth + recovered);
             Location heart = attacker.getLocation().clone().add(0, 1, 0);
             attacker.getWorld().spawnParticle(Particle.SOUL, heart, 18 + level * 4, 0.4, 0.5, 0.4, 0.04);
             attacker.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, heart, 8 + level * 2, 0.25, 0.35, 0.25, 0.06);
@@ -760,11 +803,20 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     }
 
     private void refreshNightVisionPlayers() {
+        pruneExpiredTimers();
         for (UUID uuid : nightVisionEnabled) {
             Player player = Bukkit.getPlayer(uuid);
             if (player == null) continue;
             org.bukkit.potion.PotionEffect effect = player.getPotionEffect(org.bukkit.potion.PotionEffectType.NIGHT_VISION);
             if (effect == null || effect.getDuration() <= 6_000) applyNightVision(player);
+        }
+    }
+
+    private void pruneExpiredTimers() {
+        long now = System.currentTimeMillis();
+        combatUntil.entrySet().removeIf(entry -> entry.getValue() <= now);
+        for (Map<UUID, Long> timers : List.of(surveyCooldowns, gravitonCooldowns, blastcoreCooldowns, launcherCooldowns, riftCooldowns)) {
+            timers.entrySet().removeIf(entry -> entry.getValue() <= now);
         }
     }
 
@@ -1134,7 +1186,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
             requester.sendMessage(Component.text(target.getName() + " already has a pending request. Try again shortly.", NamedTextColor.RED));
             return;
         }
-        Request request = new Request(requester.getUniqueId(), target.getUniqueId(), here, System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(60));
+        Request request = new Request(requester.getUniqueId(), here);
         incoming.put(target.getUniqueId(), request);
         requester.sendMessage(Component.text((here ? "Teleport-here request sent to " : "Teleport request sent to ") + target.getName() + ".", NamedTextColor.GREEN));
         target.sendMessage(Component.text(requester.getName() + (here ? " wants you to teleport to them." : " wants to teleport to you."), NamedTextColor.AQUA));
@@ -1322,9 +1374,9 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
                 || start.getBlockY() != to.getBlockY() || start.getBlockZ() != to.getBlockZ())) cancelWarmup(player, true);
     }
 
-    @EventHandler(ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onDamage(EntityDamageByEntityEvent event) {
-        if (!(event.getEntity() instanceof Player victim)) return;
+        if (!(event.getEntity() instanceof Player victim) || event.getFinalDamage() <= 0) return;
         Player attacker = playerDamager(event.getDamager());
         if (attacker == null || attacker.equals(victim)) return;
         tagCombat(victim);
@@ -1358,9 +1410,11 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
                 for (int dz = -4; dz <= 4; dz++) {
                     if (dx * dx + dz * dz > 25) continue;
                     int leafX = block.getX() + dx;
+                    int leafY = block.getY() + dy;
                     int leafZ = block.getZ() + dz;
+                    if (leafY < world.getMinHeight() || leafY >= world.getMaxHeight()) continue;
                     if (!world.isChunkLoaded(leafX >> 4, leafZ >> 4)) continue;
-                    if (Tag.LEAVES.isTagged(world.getBlockAt(leafX, block.getY() + dy, leafZ).getType())) return true;
+                    if (Tag.LEAVES.isTagged(world.getBlockAt(leafX, leafY, leafZ).getType())) return true;
                 }
             }
         }
@@ -1372,6 +1426,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     }
 
     private void breakConnectedBlocks(Player player, Block origin, boolean vein) {
+        World world = origin.getWorld();
         ArrayDeque<Block> queue = new ArrayDeque<>();
         Set<BlockKey> visited = new HashSet<>();
         queue.add(origin);
@@ -1383,14 +1438,21 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
                 for (int dy = -1; dy <= 1; dy++) {
                     for (int dz = -1; dz <= 1; dz++) {
                         if (dx == 0 && dy == 0 && dz == 0) continue;
-                        Block next = current.getRelative(dx, dy, dz);
+                        int x = current.getX() + dx;
+                        int y = current.getY() + dy;
+                        int z = current.getZ() + dz;
+                        if (y < world.getMinHeight() || y >= world.getMaxHeight()
+                                || !world.isChunkLoaded(x >> 4, z >> 4)) continue;
+                        Block next = world.getBlockAt(x, y, z);
                         BlockKey key = BlockKey.of(next);
                         if (!visited.add(key)) continue;
                         boolean connected = vein ? next.getType() == origin.getType()
                                 : Tag.LOGS.isTagged(next.getType()) || Tag.LEAVES.isTagged(next.getType());
                         if (!connected) continue;
-                        queue.addLast(next);
-                        if (breakExtraBlock(player, next)) extraBlocks++;
+                        if (breakExtraBlock(player, next)) {
+                            queue.addLast(next);
+                            extraBlocks++;
+                        }
                         if (extraBlocks >= MAX_CHAIN_BLOCKS - 1) break;
                     }
                     if (extraBlocks >= MAX_CHAIN_BLOCKS - 1) break;
@@ -1451,7 +1513,9 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     }
 
     private void tagCombat(Player player) {
-        combatUntil.put(player.getUniqueId(), System.currentTimeMillis() + COMBAT_MILLIS);
+        long now = System.currentTimeMillis();
+        Long previousUntil = combatUntil.put(player.getUniqueId(), now + COMBAT_MILLIS);
+        if (previousUntil != null && previousUntil > now) return;
         player.sendActionBar(Component.text("Combat tagged: 20s", NamedTextColor.RED));
         player.getWorld().spawnParticle(Particle.CRIT, player.getLocation().clone().add(0, 1, 0), 14, 0.35, 0.45, 0.35, 0.12);
         play(player, Sound.ENTITY_PLAYER_HURT, 0.55f, 0.85f);
@@ -1524,17 +1588,17 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
         Player player = event.getPlayer();
         cancelWarmup(player, false);
         renamePrompts.remove(player.getUniqueId());
-        blastcoreCooldowns.remove(player.getUniqueId());
-        launcherCooldowns.remove(player.getUniqueId());
-        gravitonCooldowns.remove(player.getUniqueId());
-        riftCooldowns.remove(player.getUniqueId());
-        soulCharges.remove(player.getUniqueId());
         Request request = incoming.remove(player.getUniqueId());
         if (request != null) {
             Player requester = Bukkit.getPlayer(request.requester);
             if (requester != null) requester.sendMessage(Component.text("Your teleport request was cancelled because the player left.", NamedTextColor.RED));
         }
-        incoming.entrySet().removeIf(entry -> entry.getValue().requester.equals(player.getUniqueId()));
+        incoming.entrySet().removeIf(entry -> {
+            if (!entry.getValue().requester.equals(player.getUniqueId())) return false;
+            Player receiver = Bukkit.getPlayer(entry.getKey());
+            if (receiver != null) receiver.sendMessage(Component.text("Teleport request cancelled because the requester left.", NamedTextColor.GRAY));
+            return true;
+        });
     }
 
     private void frame(Inventory inventory, Material pane) {
@@ -1675,7 +1739,7 @@ public final class CorenPlugin extends JavaPlugin implements Listener, CommandEx
     }
 
     private record Home(String name, Location location) { }
-    private record Request(UUID requester, UUID target, boolean here, long expiresAt) { }
+    private record Request(UUID requester, boolean here) { }
     private record BlockKey(UUID world, int x, int y, int z) {
         private static BlockKey of(Block block) {
             return new BlockKey(block.getWorld().getUID(), block.getX(), block.getY(), block.getZ());

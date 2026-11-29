@@ -2,6 +2,7 @@
 """Validate that Java and Geyser/Bedrock ring assets match Coren's ring definitions."""
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import zipfile
@@ -10,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "src/main/java/com/coren/CorenPlugin.java"
 JAVA_PACK = ROOT / "Coren-Rings-Resource-Pack.zip"
+BUNDLED_JAVA_PACK = ROOT / "src/main/resources/Coren-Rings-Resource-Pack.zip"
 BEDROCK_PACK = ROOT / "src/main/resources/Coren-Rings-Bedrock.mcpack"
 GEYSER_MAPPING = ROOT / "src/main/resources/Coren-Geyser-Custom-Items.json"
 
@@ -19,6 +21,12 @@ def fail(message: str) -> None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--jar", type=Path, help="also verify that the built plugin JAR embeds the ring assets")
+    args = parser.parse_args()
+    if JAVA_PACK.read_bytes() != BUNDLED_JAVA_PACK.read_bytes():
+        fail("repository Java resource pack and bundled plugin resource pack differ")
+
     source = SOURCE.read_text(encoding="utf-8")
     # Capture stable ring ID, Bedrock-compatible custom model data, and vanilla Java item.
     definitions = re.findall(
@@ -90,6 +98,24 @@ def main() -> None:
                 fail(f"Bedrock atlas entry {icon} does not point to {expected_path}")
             if expected_path not in pack.namelist():
                 fail(f"Bedrock pack is missing {expected_path}")
+
+    if args.jar:
+        if not args.jar.is_file():
+            fail(f"plugin JAR does not exist: {args.jar}")
+        expected_resources = {
+            "Coren-Rings-Resource-Pack.zip": BUNDLED_JAVA_PACK,
+            "Coren-Rings-Bedrock.mcpack": BEDROCK_PACK,
+            "Coren-Geyser-Custom-Items.json": GEYSER_MAPPING,
+        }
+        with zipfile.ZipFile(args.jar) as plugin_jar:
+            bad_file = plugin_jar.testzip()
+            if bad_file:
+                fail(f"built plugin JAR contains a corrupt file: {bad_file}")
+            for entry, source_path in expected_resources.items():
+                if entry not in plugin_jar.namelist():
+                    fail(f"built plugin JAR is missing {entry}")
+                if plugin_jar.read(entry) != source_path.read_bytes():
+                    fail(f"built plugin JAR has stale or altered resource {entry}")
 
     print("Validated all 10 ring item models, textures, Geyser mappings, and Bedrock icons.")
 
